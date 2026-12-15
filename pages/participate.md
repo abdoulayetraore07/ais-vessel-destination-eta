@@ -9,9 +9,10 @@ the full argument, with the data analysis behind each choice, and the
 ## The task
 
 Every commercial ship in Danish waters broadcasts its position, speed and
-course every few seconds (AIS). We cut 48,196 trips of 6,677 cargo
-ships, tankers and passenger ships at a random moment, between 20 % and
-80 % of their duration. From the track observed so far, predict jointly:
+course every few seconds (AIS), and a destination and an ETA typed by its
+crew. We cut 41,550 trips of 6,676 cargo ships, tankers and passenger ships
+at a random moment, between 10 % and 90 % of their duration. From the track
+observed so far **and what the crew says**, predict jointly:
 
 - **where** the ship will stop next: one of 69 ports, one of
   12 exits of the covered area (the ship leaves the area, going on
@@ -20,10 +21,13 @@ ships, tankers and passenger ships at a random moment, between 20 % and
   12-16, 16-24, 24-36, 36-48, 48-72, more than 72 h).
 
 Port authorities, pilots, tug and berth operators plan with the arrival of
-ships. The destination and ETA of the AIS message are free text typed by
-the crew, and about a quarter of the test trips carry no usable ETA. A forecast with honest uncertainty ("70 % Aarhus
-in 4 to 6 h, 20 % it leaves towards the Baltic") is what they can plan
-with: a single guess is not.
+ships. The crew's destination and ETA are free text typed by hand: codes,
+names, typos, routes ("SKAW>GDANSK"), stale values or nothing at all (a
+fifth of the test trips have no future ETA). The track never lies about
+where the ship is, but it cannot read the captain's mind. **The challenge is
+to fuse the two**: when to believe the crew, when to overrule it. A
+forecast with honest uncertainty ("70 % Aarhus in 4 to 6 h, 20 % it leaves
+towards the Baltic") is what a planner can use: a single guess is not.
 
 ## The metric
 
@@ -44,14 +48,15 @@ two ways (starting kit, section 4).
 
 ## The split
 
-- **Training set**: trips that arrived before 1 November 2026 (38,256
+- **Training set**: trips that arrived before 1 November 2026 (38,240
   trips).
 - **Test sets**: trips that departed from 2 November to 4 December 2026
-  (9,940 trips), later than all the training data: you forecast the
-  future, as in real use. They are split at random **by ship** into a
+  (3,310 trips, **one per ship**), later than all the training data: you
+  forecast the future, as in real use. One trip per ship, because the start
+  of a ship's next trip would tell where its previous one ended. They are split at random **by ship** into a
   **public** set (live leaderboard) and a **private** set (final ranking).
 - **New ships**: 15 % of the ships are absent from the training set
-  on purpose. About 28 % of the test trips are by ships your model has
+  on purpose. About 33 % of the test trips are by ships your model has
   never seen; the leaderboard reports them apart (`NLL new ships`).
 - Dates are removed: you get hours since departure, hour of day and day of
   week. Ships get an anonymous `ship_id`, stable across all sets.
@@ -90,7 +95,7 @@ class Solver(CompetSolver):
 The trained model must expose `predict(data) -> ndarray (n, K, 13)`, rows
 in the order of `data.samples`. Start from
 `benchmark/solvers/hgb_factorized.py` (the sample submission). The other
-baselines (`kNN-wake`, `GRU-joint`) show other routes.
+baselines (`Crew-only`, `kNN-wake`, `GRU-joint`) show other routes.
 
 Limits: one hour for the whole run (3 trainings + predictions), 5
 submissions a day, no internet access needed or allowed for the data. The
@@ -113,12 +118,17 @@ Select your models on the CV score rather than on the public one.
 
 | Model | NLL (CV) | NLL (public) | new ships (public) | top-1 |
 |---|---|---|---|---|
-| `Dummy` | 5.56 | 5.45 | 5.23 | 16% |
-| `kNN-wake` | 3.84 | 3.58 | 3.43 | 49% |
-| `GRU-joint` | 3.35 | 3.15 | 2.95 | 57% |
-| `HGB-factorized` (sample submission) | 3.12 | 2.92 | 2.82 | 60% |
-| `Ensemble` | 3.01 | 2.86 | 2.75 | 60% |
+| `Dummy` (reads nothing) | 5.63 | 5.30 | 5.16 | 18% |
+| `Crew-only` (believes the crew) | 3.93 | 3.96 | 4.03 | 50% |
+| `kNN-wake` (track) | 3.81 | 3.37 | 3.22 | 53% |
+| `GRU-joint` (track) | 3.46 | 3.09 | 2.93 | 60% |
+| `HGB-factorized` (track + crew, sample submission) | 2.61 | 2.39 | 2.38 | 74% |
+| `Ensemble` (track + crew) | 2.56 | 2.38 | 2.35 | 74% |
 
-The crew's own Destination and ETA fields, which you do not get, turned
-into the same kind of forecast, score 3.66 on the test set
-(starting kit, section 6).
+The track alone beats believing the crew, and reading both beats either by
+far: the sample submission gains 0.70 nats over the best track-only model
+and 1.57 over the crew. The ensemble is not significantly better than the
+sample (a gap of 0.02, under the ship-level noise): there is room for a
+better idea, not just a bigger pool. Two inputs we tested did not help and
+are not shipped: the traffic around the ship and forecast weather
+(`analysis/experiments/`).

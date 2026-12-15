@@ -69,6 +69,7 @@ def main():
     npts = pts.group_by("sample_id").len().rename({"len": "n_points"})
     s = s.join(npts, on="sample_id", how="inner")
     cong = F.congestion(s, None)
+    s = s.join(F.crew_inputs(F.crew_reference(s)), on="sample_id", how="left")
     cols = [
         "sample_id",
         "ship_id",
@@ -81,6 +82,8 @@ def main():
         "hour",
         "weekday",
         "n_points",
+        "crew_dest",
+        "crew_eta_h",
     ]
     data = AISData(
         s.select(cols).to_pandas(), pts.to_pandas(), cong.to_pandas()
@@ -95,7 +98,8 @@ def main():
 
     # full tracks (organizer data), every 10 min
     out_trips = []
-    sd = s.select("sample_id", "trip", "frac", "t_cut", "y_port", "y_hours")
+    sd = s.select("sample_id", "trip", "frac", "t_cut", "y_port", "y_hours",
+                  "crew_dest", "crew_eta_h")
     idx = {sid: i for i, sid in enumerate(data.samples["sample_id"])}
     for r in demo.iter_rows(named=True):
         b = r["mmsi"] % F.NB
@@ -132,6 +136,9 @@ def main():
                         for x in p[r["y_port"]] / max(pk[r["y_port"]], 1e-9)
                     ],
                     when_all=[round(float(x), 4) for x in p.sum(0)],
+                    crew_dest=c["crew_dest"] or "",
+                    crew_eta_h=None if c["crew_eta_h"] is None
+                    else round(float(c["crew_eta_h"]), 1),
                 )
             )
         out_trips.append(

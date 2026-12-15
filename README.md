@@ -5,7 +5,8 @@ A [Codabench](https://www.codabench.org) challenge powered by
 [template](https://github.com/x-datascience-datacamp/template_codabench).
 
 A commercial ship is caught in the middle of a trip in Danish waters. From
-the AIS track it has sailed so far, predict **where** it will stop next
+the AIS track it has sailed so far and the destination and ETA its crew
+typed, predict **where** it will stop next
 (one of 69 ports, one of 12 exits of the covered area, or
 elsewhere) and **when** (13 bins of hours left), as one joint probability
 table. Score: the negative log-likelihood of what really happened, split
@@ -16,18 +17,24 @@ alt="A ship in mid-trip and the model's bets on its next stop"></p>
 
 - **Data**: six months (June to December 2026) of AIS messages of the
   [Danish Maritime Authority](http://aisdata.ais.dk/), 3.9 billion
-  messages turned into 48,196 trips of 6,677 ships. *Contains data
+  messages turned into 41,550 trips of 6,676 ships, with the destination
+  and ETA their crews typed. *Contains data
   from the Danish Maritime Authority, used in accordance with the conditions
   for the use of Danish public data.*
 - **Split**: trained on June-October, tested on November-December (the
-  future), with 15 % of the ships never seen in training; public and
+  future), with 15 % of the ships never seen in training; one trip per
+  ship in the test sets (no chaining of a ship's trips); public and
   private test sets split by ship.
-- **Baselines**: `Dummy` (prior), `kNN-wake` (past ships that sailed here),
-  `HGB-factorized` (the sample submission: gradient boosting, calibrated),
-  `GRU-joint` (a recurrent network on the track), `Ensemble` (a weighted
-  pool of the three). Public NLL: 5.45, 3.58, 2.92, 3.15, 2.86.
-- **Human reference**: the crew-typed Destination and ETA, kept out of the
-  inputs, scored as a forecast.
+- **The question**: fuse the track with what the crew typed. When should a
+  model believe the humans, and when overrule them?
+- **Baselines**: `Dummy` (prior), `Crew-only` (believe the crew),
+  `kNN-wake` (past ships that sailed here), `GRU-joint` (a recurrent
+  network on the track), `HGB-factorized` (the sample submission: gradient
+  boosting on track + crew, calibrated), `Ensemble` (a weighted pool).
+  Public NLL: 5.30, 3.96, 3.37, 3.09, 2.39, 2.38.
+- **Design experiments**: a leak found and fixed, two inputs tested and
+  rejected (traffic around the ship, forecast weather), all in
+  [`analysis/experiments/`](analysis/experiments/).
 - **Viewer**: [`viz/viewer.html`](viz/viewer.html), replay 40 trips and the
   model's bets live (one self-contained file, open it in a browser).
 
@@ -84,7 +91,7 @@ it.
 | `ingestion_program/`, `scoring_program/` | the Codabench programs |
 | `competition.yaml`, `pages/` | the competition and its pages |
 | `pipeline/` | organizer pipeline: raw DMA files to trips, features and labels |
-| `analysis/` | organizer analyses: crew reference, numbers of the starting kit |
+| `analysis/` | organizer analyses: crew reference, numbers of the starting kit, design experiments |
 | `viz/` | demo generator, interactive viewer, GIF |
 | `tools/` | bundle, CI data, data release, time capsule, Docker |
 | `docs/` | red-team audit, time capsule procedure |

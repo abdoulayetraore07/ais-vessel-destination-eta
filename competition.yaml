@@ -2,7 +2,8 @@ version: 2
 title: "Where and when? Probabilistic destination and arrival of ships"
 description: >
   A commercial ship is caught in the middle of a trip in Danish waters: from
-  its AIS track so far, predict jointly where it will stop next (one of the
+  its AIS track so far and the destination and ETA its crew typed, predict
+  jointly where it will stop next (one of the
   ports of the area, or the exit of the covered area it will leave by) and
   when, as a probability table over destinations x 13 time bins. Scored by
   the negative log-likelihood of what really happened. Data: six months of

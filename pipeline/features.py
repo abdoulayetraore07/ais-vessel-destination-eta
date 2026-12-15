@@ -154,6 +154,27 @@ def crew_reference(samples):
     return j.select("sample_id", "destination", "eta", "t_cut")
 
 
+def crew_inputs(crew):
+    """What the crew broadcast, as last known at the cut, given to the
+    participants: the free-text destination (digits removed, so that no date
+    typed in it can date the trip) and the crew ETA as hours from the cut
+    (never the date itself)."""
+    eta = pl.col("eta").str.strptime(
+        pl.Datetime("us", "UTC"), "%d/%m/%Y %H:%M:%S", strict=False
+    )
+    h = (eta.dt.epoch("s") - pl.col("t_cut")) / 3600
+    return crew.select(
+        "sample_id",
+        pl.col("destination")
+        .str.replace_all(r"[0-9]", "")
+        .str.strip_chars()
+        .alias("crew_dest"),
+        pl.when(h.is_between(-240, 720)).then(h).otherwise(None)
+        .cast(pl.Float32)
+        .alias("crew_eta_h"),
+    )
+
+
 def make_samples(trips, ships, split):
     s = trips.join(
         ships.select("mmsi", "ship_type", "length", "width"), on="mmsi"
@@ -189,6 +210,8 @@ def main():
         npts = pts.group_by("sample_id").len().rename({"len": "n_points"})
         s = s.join(npts, on="sample_id", how="inner")
         cong = congestion(s, classes)
+        crew = crew_reference(s)
+        s = s.join(crew_inputs(crew), on="sample_id", how="left")
         public_cols = [
             "sample_id",
             "ship_id",
@@ -201,6 +224,8 @@ def main():
             "hour",
             "weekday",
             "n_points",
+            "crew_dest",
+            "crew_eta_h",
         ]
         lab_cols = ["sample_id", "y_port", "y_hours"]
         if split == "train":
@@ -220,7 +245,7 @@ def main():
             OUT / split / "congestion.parquet", compression="zstd"
         )
         (OUT / "reference").mkdir(exist_ok=True)
-        crew_reference(s).write_parquet(
+        crew.write_parquet(
             OUT / "reference" / f"crew_{split}.parquet"
         )
         # organizer-only table with true ids/times, for analysis and the viewer

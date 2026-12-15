@@ -28,12 +28,12 @@ jobs:
           pip install torch --index-url https://download.pytorch.org/whl/cpu
           pip install -r requirements.txt
       - name: Lint
-        run: flake8 . --max-line-length=79 --exclude=.git,worktrees,__cache__
+        run: flake8 . --max-line-length=79 --exclude=.git,worktrees,__cache__,analysis/experiments
       - name: benchopt design tests
         run: benchopt test benchmark --skip-install
       - name: Smoke run on Simulated
         run: |
-          benchopt run benchmark -d Simulated -s Dummy -s HGB-factorized \
+          benchopt run benchmark -d Simulated -s Dummy -s Crew-only -s HGB-factorized \
             -s kNN-wake -s GRU-joint --n-repetitions 3 --no-cache --no-plot --no-html --no-display
       - name: Build bundle + end-to-end ingestion + scoring (Real layout)
         # Six months of AIS data cannot be prepared in CI: make_ci_data.py

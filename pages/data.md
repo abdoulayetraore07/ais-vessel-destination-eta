@@ -17,8 +17,17 @@ A trip goes from a port or an entry into the area to the next port or exit,
 lasts between 1 hour and 7 days, and is made by a cargo ship, a tanker, a
 passenger ship, or another ship longer than 60 m. Scheduled ferries would
 otherwise make most of the trips: at most 2 trips per ship and week are
-kept, drawn at random. Each trip is cut once, at a random time between 20 %
-and 80 % of its duration.
+kept, drawn at random. In the test sets, each ship has a single trip:
+with two, the start of a ship's next trip would tell where the previous one
+ended. Each trip is cut once, at a random time between 10 % and 90 % of
+its duration.
+
+**What the crew says.** Every ship also broadcasts a destination and an ETA
+typed by its crew. You get both, as last broadcast *before* the cut: the
+destination as free text (digits removed: "DKAAR", "AARHUS", "DK AAR",
+"FOR ORDERS", "SKAW>GDANSK"...), the ETA as hours from the cut. They are
+often right, sometimes stale, sometimes missing or meaningless: deciding
+when to believe them is part of the task.
 
 ## Files
 
@@ -38,6 +47,8 @@ the key `sample_id`, given to your code as an `AISData` object.
 | `elapsed_h` | hours since departure, at the cut |
 | `hour`, `weekday` | at the cut (UTC, Monday = 0) |
 | `n_points` | number of rows in `points` |
+| `crew_dest` | destination typed by the crew, last broadcast before the cut (free text, digits removed; may be empty or junk) |
+| `crew_eta_h` | crew ETA minus the cut time, hours (negative: an ETA already past; missing when absent or unreadable) |
 | `y_port`, `y_hours` | **targets** (train and public only): next stop and hours left |
 
 **`points`**: the observed track, up to the cut: every 10 minutes over the
@@ -68,7 +79,7 @@ for reading, not ground truth.
 
 | set | trips | ships |
 |---|---|---|
-| train (June-October 2026) | 38,256 | 5,590 |
-| public test (Nov-Dec 2026) | 4,977 | 1,684 |
-| private test (Nov-Dec 2026) | 4,963 | 1,632 |
-| **all** | **48,196** | **6,677** |
+| train (June-October 2026) | 38,240 | 5,589 |
+| public test (Nov-Dec 2026) | 1,681 | 1,681 |
+| private test (Nov-Dec 2026) | 1,629 | 1,629 |
+| **all** | **41,550** | **6,676** |

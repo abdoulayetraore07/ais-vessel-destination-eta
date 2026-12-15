@@ -113,6 +113,8 @@ def tabular_features(data, classes):
             s["ship_type"].isin(SHIP_TYPES), "Other"),
             categories=SHIP_TYPES).codes,
     })
+    if "crew_eta_h" in s:  # the crew's ETA, hours from the cut (or NaN)
+        f["crew_eta_h"] = s["crew_eta_h"].to_numpy(float)
     # mean speed over the last 2 h, a proxy for the planned speed
     p = data.points
     recent = p[p["dt_h"] >= -2].groupby("sample_id")["sog"].mean()

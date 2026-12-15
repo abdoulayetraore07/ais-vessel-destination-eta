@@ -28,7 +28,7 @@ def _simulate(n, rng, ship_pool, centers):
         sog = rng.uniform(8, 16)
         total_h = haversine_km(la0, lo0, la1, lo1) / 1.852 / sog
         total_h = max(total_h, 1.0)
-        u = rng.uniform(0.2, 0.8)
+        u = rng.uniform(0.1, 0.9)
         elapsed = u * total_h
         y_hours = (1 - u) * total_h * rng.lognormal(0, 0.1)
         dts = -np.arange(0, min(elapsed, 24), 0.5)[::-1]
@@ -48,7 +48,12 @@ def _simulate(n, rng, ship_pool, centers):
             width=rng.uniform(10, 40), draught_dep=rng.uniform(4, 12),
             src_class=int(rng.integers(N_DEST)), elapsed_h=elapsed,
             hour=int(rng.integers(24)), weekday=int(rng.integers(7)),
-            n_points=len(dts), y_port=int(k), y_hours=y_hours))
+            n_points=len(dts), y_port=int(k), y_hours=y_hours,
+            # the crew: right 70 % of the time, an ETA in 80 % of the cases
+            crew_dest="PORT " + "ABCDEFGHIJ"[
+                k if rng.random() < 0.7 else rng.integers(N_DEST)],
+            crew_eta_h=(y_hours * rng.lognormal(0, 0.3)
+                        if rng.random() < 0.8 else np.nan)))
     s = pd.DataFrame(rows)
     c = pd.DataFrame({"sample_id": s["sample_id"], **cong})
     return AISData(s, pd.concat(pts, ignore_index=True), c)

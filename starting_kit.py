@@ -4,8 +4,10 @@
 # **Starting kit of the Codabench challenge** (DataCamp, M2 Data Science, IP Paris).
 #
 # A commercial ship is sailing through Danish waters. From the track it has
-# sailed so far, can we tell **where it will stop next** and **in how many
-# hours**, with honest uncertainty?
+# sailed so far, and from what its crew typed in its AIS message, can we
+# tell **where it will stop next** and **in how many hours**, with honest
+# uncertainty? The crew is often right, sometimes stale, sometimes silent:
+# a good model must know **when to believe the humans**.
 #
 # ![A ship in mid-trip, and the model's bets as it sails](starting_kit_assets/demo.gif)
 #
@@ -94,7 +96,7 @@ print(f"Raw data: {d['n_days']} days, {d['first_day']} to {d['last_day']}, "
       f"{d['raw_zip_gb']:.0f} GB of zip files.")
 print(f"After the pipeline: {ORG['dataset']['n_trips_before_cap']} trips, "
       f"{ORG['dataset']['n_trips_after_cap']} after capping ferries "
-      "(2 trips per ship and week).")
+      "(2 trips per ship and week; a single trip per ship in the test sets).")
 units
 
 # %% [markdown]
@@ -178,16 +180,55 @@ print(f"Takeaway: trips last from 1 hour to a week (median {dur.median():.0f} h)
 # ## 2. The question: who needs this forecast?
 #
 # Ports, pilots, tugs, terminals and traffic centres plan with the arrival
-# of ships. AIS carries a *Destination* and an *ETA* typed by the crew, but
-# they are free text, typed by hand, and the ETA is missing or unusable on
-# about a quarter of the trips (section 6 measures what they are worth). A forecast
-# from the movement itself, updated as the ship sails, is what a planner
-# needs; and since a ship in the middle of the Kattegat can still go two
-# ways, the useful answer is a **distribution**, not a single guess.
+# of ships. Every ship broadcasts a *Destination* and an *ETA* typed by its
+# crew, and you get both (as last broadcast before the cut, in `crew_dest`
+# and `crew_eta_h`). But they are free text typed by hand: codes ("DKAAR"),
+# names ("AARHUS"), variants ("DK AAR"), routes ("SKAW>GDANSK"), or nothing
+# useful ("FOR ORDERS"); the ETA is missing or already past on part of the
+# trips. The track, on the other hand, never lies about where the ship is,
+# but a ship in the middle of the Kattegat can still go two ways.
 #
-# The task is hard in an interesting way: early in a trip, several
-# destinations remain possible; the time left depends on the destination;
-# and some ships are new.
+# So the question is a **fusion** question: **what does the movement add to
+# what the crew says, and when should a model overrule the humans?** The
+# useful answer is a **distribution**, not a single guess, and the task is
+# hard in an interesting way: early in a trip several destinations remain
+# possible, the time left depends on the destination, and some ships are new.
+
+# %%
+from benchmark_utils.baselines import CrewEncoder  # noqa: E402
+
+s = train.samples
+enc = CrewEncoder(K)
+Pc, n_seen = enc.fit_transform(s)  # out of fold: P(next stop | typed string)
+right = Pc.argmax(1) == s.y_port.to_numpy()
+frac_tr = s.elapsed_h / (s.elapsed_h + s.y_hours)
+eta_ok = np.isfinite(s.crew_eta_h) & (s.crew_eta_h > 0)
+eta_err = np.log(s.crew_eta_h[eta_ok] / s.y_hours[eta_ok])
+fig, axs = plt.subplots(1, 2, figsize=(11, 3.3))
+g = pd.DataFrame({"b": pd.cut(frac_tr, np.linspace(0.1, 0.9, 5)), "right": right,
+                  "known": n_seen > 0}).groupby("b", observed=True).mean()
+mid = [b.mid for b in g.index]
+axs[0].plot(mid, g.right, "o-", color=BLUE, lw=2, label="the string points to the true stop")
+axs[0].plot(mid, g.known, "o-", color=MUTE, lw=2, label="string seen in other ships' trips")
+axs[0].set_ylim(0, 1)
+axs[0].set_xlabel("progress of the trip at the cut")
+axs[0].set_ylabel("share of training trips")
+axs[0].set_title("How often is the crew's destination right?")
+axs[0].legend(fontsize=8, loc="lower right")
+axs[1].hist(np.clip(eta_err, -2, 2), bins=60, color=BLUE)
+axs[1].set_xticks(np.log([1 / 4, 1 / 2, 1, 2, 4]))
+axs[1].set_xticklabels(["4x early", "2x early", "exact", "2x late", "4x late"])
+axs[1].set_xlabel("crew ETA / true hours left (log scale)")
+axs[1].set_ylabel("training trips")
+axs[1].set_title("How good is the crew's ETA?")
+plt.tight_layout()
+plt.show()
+within = np.mean(np.abs(eta_err) < np.log(1.25))
+print(f"Takeaway: the typed destination points to the true next stop on {right.mean():.0%} of "
+      f"the trips (from {g.right.iloc[0]:.0%} early to {g.right.iloc[-1]:.0%} late in the trip); "
+      f"{1 - eta_ok.mean():.0%} of the trips have no future ETA, and when there is one it is "
+      f"within 25 % of the truth on {within:.0%} of them. Valuable, but far from certain: "
+      "the movement has a lot to add.")
 
 # %%
 first = train.samples.groupby("y_port").size().sort_values(ascending=False)
@@ -337,8 +378,23 @@ for k, v in leak.items():
 assert train.points.dt_h.max() <= 0 and public.points.dt_h.max() <= 0
 assert not set(train.samples.sample_id) & set(public.samples.sample_id)
 assert not set(train.samples.sample_id) & set(private.samples.sample_id)
+for test_set in (public, private):  # one trip per ship: no chaining (below)
+    assert test_set.samples.ship_id.is_unique
 print("Takeaway: no trip is shared, the test period starts after the training one, "
       "and no input looks past the cut.")
+
+# %% [markdown]
+# **Two leaks we found and closed.** (1) In a first build, a ship could have
+# several trips in a test set: the origin of its next trip told where the
+# previous one ended. 63 % of the test trips were exposed, and exploiting it
+# gained 0.25 nats. Each ship now has **a single trip per test set**, and a
+# trip is **cut only once** (a later cut would show the future of an earlier
+# one). (2) The crew fields are taken **as last broadcast before the cut**;
+# the ETA is given in hours from the cut and digits are removed from the
+# destination, so that neither can date the trip. The experiments are in
+# `analysis/experiments/`, with two inputs we tested and did **not** ship
+# because they did not measurably help: the traffic around the ship, and
+# forecast weather (ECMWF open data).
 
 # %% [markdown]
 # **Adversarial validation.** Can a classifier tell training trips from
@@ -368,15 +424,17 @@ print("Takeaway: " + (f"the sets are close (AUC {auc:.2f}): training and test co
 # %% [markdown]
 # ## 6. Baselines: the data can answer the question
 #
-# Five baselines are in `benchmark/solvers/`:
+# Six baselines are in `benchmark/solvers/`. Two read only the movement,
+# one only the crew, the last two both:
 #
-# | solver | idea |
-# |---|---|
-# | `Dummy` | the training frequency of each (destination, bin), the same for everyone |
-# | `kNN-wake` | "in the wake of others": past ships that were here, heading this way, went... |
-# | `HGB-factorized` (sample submission) | gradient boosting for where, and for log(hours) to each candidate destination; calibrated |
-# | `GRU-joint` | a recurrent network on the track, one softmax over the K x 13 table |
-# | `Ensemble` | a weighted pool of the three, weights fitted on held-out ships (a stretch goal, not a ceiling) |
+# | solver | reads | idea |
+# |---|---|---|
+# | `Dummy` | nothing | the training frequency of each (destination, bin), the same for everyone |
+# | `Crew-only` | crew | believe the crew: P(stop \| typed string) from the training trips, a distribution around the typed ETA |
+# | `kNN-wake` | track | "in the wake of others": past ships that were here, heading this way, went... |
+# | `GRU-joint` | track | a recurrent network on the track, one softmax over the K x 13 table |
+# | `HGB-factorized` (sample submission) | track + crew | gradient boosting for where, and for log(hours) to each candidate destination, with the crew's string and ETA as features; calibrated |
+# | `Ensemble` | track + crew | a weighted pool of HGB, GRU and kNN, weights fitted on held-out ships (a stretch goal, not a ceiling) |
 #
 # The organizers ran them through the platform code (3 ship-grouped folds,
 # public and private test sets):
@@ -388,53 +446,46 @@ cols = ["nll_cv", "nll_public", "nll_private", "where_public", "when_public",
 res[cols].round(3)
 
 # %%
-crew = ORG["crew_reference"]
+READS = {"Dummy": "nothing", "Crew-only": "crew", "kNN-wake": "track", "GRU-joint": "track",
+         "HGB-factorized": "track + crew", "Ensemble": "track + crew"}
 fig, ax = plt.subplots(figsize=(7.5, 3.2))
-names = list(res.index) + ["crew Destination/ETA"]
-vals = list(res.nll_public) + [crew["nll_test"]]
+names = list(res.index)
+vals = list(res.nll_public)
 order = np.argsort(vals)[::-1]
-cols_ = [MUTE if names[i] == "crew Destination/ETA" else BLUE for i in order]
+cols_ = [{"nothing": MUTE, "crew": ORANGE, "track": BLUE, "track + crew": VIOLET}[READS[names[i]]]
+         for i in order]
 ax.barh([names[i] for i in order], [vals[i] for i in order], color=cols_)
 ax.axvline(uni, color=RED, lw=1, ls="--")
 ax.text(uni, -0.6, " uniform", color=RED, fontsize=8, va="bottom")
 for i, j in enumerate(order):
     ax.text(vals[j] + 0.03, i, f"{vals[j]:.2f}", va="center", fontsize=8, color=INK)
 ax.set_xlabel("NLL on the test set, lower is better")
-ax.set_title("Baselines, and the crew's own Destination and ETA")
+ax.set_title("Baselines (orange: crew only, blue: track only, violet: both)")
 plt.show()
 best = res.nll_public.min()
-print(f"Takeaway: the best baseline gains {res.nll_public['Dummy'] - best:.2f} nats over Dummy; "
-      + ("it also beats what the crew typed. " if best < crew["nll_test"] else
-         "the crew-typed information is still better: room above. ")
-      + "The spread between baselines shows the room for better models.")
+print(f"Takeaway: the best baseline gains {res.nll_public['Dummy'] - best:.2f} nats over Dummy, "
+      f"and {res.nll_public['Crew-only'] - best:.2f} over believing the crew; "
+      "the models that read both the track and the crew lead clearly.")
 
 # %% [markdown]
-# The **crew reference** turns the Destination and ETA typed by the crew
-# (not given to you) into the same kind of forecast: P(next stop | typed
-# string) learned on the training trips, and a distribution around the
-# typed ETA. It is an organizer-side measure of "what the ship says". The
-# table splits the comparison into *where* and *when*.
+# **What is each source of information worth?** The same scores, split
+# into *where* and *when*, for the best model reading only the crew, only
+# the track, and both:
 
 # %%
-hgb_row = res.loc["HGB-factorized"]
-cmp_ = pd.DataFrame({
-    "crew Destination/ETA": [crew["nll_test"], crew["where_test"], crew["when_test"], crew["top1_test"]],
-    "HGB-factorized (public)": [hgb_row.nll_public, hgb_row.where_public, hgb_row.when_public,
-                                hgb_row.top1_public]},
-    index=["NLL", "where", "when", "top-1 destination"]).round(3)
-print(f"Crew strings: {crew['share_known_string']:.0%} of test trips carry a destination "
-      f"string seen in training, {crew['share_with_eta']:.0%} a usable ETA.")
-w_crew = crew["where_test"] < hgb_row.where_public
-t_crew = crew["when_test"] < hgb_row.when_public
-print("Takeaway: " + {
-    (True, False): "the crew's string tells *where* better than the track, but the track "
-                   "tells *when* much better: they carry different information, and a model "
-                   "that reads the movement as well as a crew knows its destination is still "
-                   "to be built.",
-    (False, False): "the track beats what the crew typed on both where and when.",
-    (True, True): "the crew's information beats the sample model on both parts: room above.",
-    (False, True): "the track tells where better, the crew's ETA tells when better.",
-}[(w_crew, t_crew)])
+track_best = res.loc[["kNN-wake", "GRU-joint"], "nll_public"].idxmin()
+cmp_ = res.loc[["Crew-only", track_best, "HGB-factorized"],
+               ["nll_public", "where_public", "when_public", "top1_public"]].round(3)
+cmp_.index = [f"crew only ({'Crew-only'})", f"track only ({track_best})",
+              "track + crew (HGB-factorized)"]
+c, tk, both = (res.loc[n] for n in ("Crew-only", track_best, "HGB-factorized"))
+print("Takeaway: " + (
+    "the crew tells *where* better than the track alone"
+    if c.where_public < tk.where_public else "the track alone already tells *where* better than the crew")
+    + ", " + ("the track tells *when* better than the crew's ETA"
+              if tk.when_public < c.when_public else "the crew's ETA tells *when* better")
+    + f"; reading both gains {min(c.nll_public, tk.nll_public) - both.nll_public:.2f} nats over "
+    "the best single source. The two carry different information: fusing them is the task.")
 cmp_
 
 # %% [markdown]
@@ -450,22 +501,30 @@ t0 = time.time()
 hgb = FactorizedHGB(meta).fit(train)
 P_pub = hgb.predict(public)
 print(f"fit + predict in {time.time() - t0:.0f} s; calibration: temperature "
-      f"{hgb.T_}, Laplace scale {hgb.sigma_:.2f}, prior weight {hgb.lam_}")
+      f"{hgb.T_}, Laplace scale {hgb.sigma_:.2f}, prior weight {hgb.lam_}, "
+      f"crew exponent {hgb.beta_}")
 print(all_scores(public.samples, P_pub, "public"))
 
 # %%
+from crew_only import CrewOnly  # noqa: E402
+
+P_crew = CrewOnly(meta).fit(train).predict(public)
 frac = public.samples.elapsed_h / (public.samples.elapsed_h + public.samples.y_hours)
 nll_i = per_sample_nll(public.samples.y_port, public.samples.y_hours, P_pub)
 nll_d = per_sample_nll(public.samples.y_port, public.samples.y_hours, prior.predict(public))
 yk = public.samples.y_port.to_numpy(int)
 where_i = -np.log(np.maximum(P_pub.sum(2)[np.arange(len(yk)), yk], P_MIN))
 where_d = -np.log(np.maximum(prior.predict(public).sum(2)[np.arange(len(yk)), yk], P_MIN))
-bins = pd.cut(frac, np.linspace(0.2, 0.8, 5))
-g = pd.DataFrame({"bin": bins, "HGB": where_i, "Dummy": where_d}).groupby("bin", observed=True).mean()
+Pc_pub = P_crew.sum(2) / P_crew.sum((1, 2))[:, None]
+where_c = -np.log(np.maximum(Pc_pub[np.arange(len(yk)), yk], P_MIN))
+bins = pd.cut(frac, np.linspace(0.1, 0.9, 5))
+g = pd.DataFrame({"bin": bins, "HGB": where_i, "Dummy": where_d, "Crew": where_c}
+                 ).groupby("bin", observed=True).mean()
 fig, ax = plt.subplots(figsize=(7, 3))
 mid = [b.mid for b in g.index]
 ax.plot(mid, g.Dummy, "o-", color=MUTE, lw=2, label="Dummy")
-ax.plot(mid, g.HGB, "o-", color=BLUE, lw=2, label="HGB-factorized")
+ax.plot(mid, g.Crew, "o-", color=ORANGE, lw=2, label="Crew-only")
+ax.plot(mid, g.HGB, "o-", color=VIOLET, lw=2, label="HGB-factorized (track + crew)")
 ax.set_xlabel("progress of the trip at the cut")
 ax.set_ylabel("where-NLL (public)")
 ax.set_title("Where: the destination as the trip unfolds")
@@ -474,7 +533,9 @@ ax.legend()
 plt.show()
 first_last = g.HGB.iloc[0] - g.HGB.iloc[-1]
 print("Takeaway: " + (f"the model reads the track: its destination error falls by {first_last:.2f} "
-                      "nats from early to late cuts, while the prior learns nothing from progress."
+                      "nats from early to late cuts, while the prior learns nothing from progress, "
+                      f"and it stays below the crew alone at every stage (gap "
+                      f"{(g.Crew - g.HGB).min():.2f} to {(g.Crew - g.HGB).max():.2f} nats)."
                       if first_last > 0 else
                       "the destination error does not fall with progress: the model does not yet "
                       "exploit the track as it unfolds, a clear room for improvement."))
@@ -579,10 +640,13 @@ print(f"Takeaway: every model keeps most of its gain on new ships ({gain['new / 
 # ## 8. Submit
 #
 # 1. Copy `benchmark/solvers/hgb_factorized.py` to `my_submission/submission.py`.
-# 2. Improve it. Ideas: use the whole track (the sample uses its last point
-#    and 2 hours of speed), the congestion of the destination, the ship's
-#    history (`ship_id`), sea routes (a ship in the Great Belt heading north
-#    cannot reach the Baltic without turning)... and keep it calibrated.
+# 2. Improve it. Ideas: read the crew's string better (UN/LOCODEs, port
+#    names, typos, "A>B" routes: the sample only matches exact strings),
+#    learn when to distrust it (a stale ETA, "FOR ORDERS", a string that
+#    contradicts the course), use the whole track (the sample uses its last
+#    point and 2 hours of speed), the congestion of the destination, the
+#    ship's history (`ship_id`), sea routes (a ship in the Great Belt heading
+#    north cannot reach the Baltic without turning)... and keep it calibrated.
 # 3. Check it locally, with the very code of the server:
 #
 # ```bash

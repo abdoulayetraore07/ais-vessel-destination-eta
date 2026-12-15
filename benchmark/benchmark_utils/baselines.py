@@ -4,6 +4,8 @@ Everything here is optional for participants: a submission only needs a
 ``predict`` returning a ``(n, K, 13)`` table.
 """
 
+import re
+
 import numpy as np
 
 from .metric import N_BINS, time_bin
@@ -59,3 +61,61 @@ def temper(P, T):
     L -= L.max(axis=-1, keepdims=True)
     E = np.exp(L)
     return E / E.sum(axis=-1, keepdims=True)
+
+
+def crew_key(s):
+    """Normalize a crew-typed destination: upper case, last leg of "A > B",
+    letters only ("DK AAR", "dk-aar" -> "DKAAR"). Empty for missing."""
+    s = "" if s is None or s != s else str(s).upper()
+    return re.sub(r"[^A-Z]", "", s.split(">")[-1])
+
+
+class CrewEncoder:
+    """What the crew's destination string says about the next stop:
+    ``P(k | string)`` from the training co-occurrences, shrunk towards the
+    prior with ``a`` pseudo-counts (an unseen string gives the prior).
+
+    ``fit_transform`` encodes the training rows out of fold (ship-grouped),
+    so that a model trained on these features sees the same noise as on new
+    data; ``transform`` encodes new rows with the full table.
+    """
+
+    def __init__(self, n_classes, a=3.0, n_folds=5, seed=0):
+        self.K, self.a, self.n_folds, self.seed = n_classes, a, n_folds, seed
+
+    def _table(self, keys, y):
+        import pandas as pd
+        t = pd.crosstab(pd.Series(keys, name="key"),
+                        pd.Series(y, name="y"))
+        return t.reindex(columns=range(self.K), fill_value=0)
+
+    def _encode(self, table, keys):
+        cnt = table.reindex(keys).fillna(0).to_numpy()
+        n = cnt.sum(1, keepdims=True)
+        return (cnt + self.a * self.prior_) / (n + self.a), n[:, 0]
+
+    def fit(self, samples):
+        keys = samples["crew_dest"].map(crew_key).to_numpy()
+        y = samples["y_port"].to_numpy(int)
+        self.prior_ = np.bincount(y, minlength=self.K) + 0.5
+        self.prior_ = self.prior_ / self.prior_.sum()
+        self.table_ = self._table(keys, y)
+        return self
+
+    def transform(self, samples):
+        """(n, K) P(k | string) and the training count of the string."""
+        keys = samples["crew_dest"].map(crew_key).to_numpy()
+        return self._encode(self.table_, keys)
+
+    def fit_transform(self, samples):
+        from sklearn.model_selection import GroupKFold
+        self.fit(samples)
+        keys = samples["crew_dest"].map(crew_key).to_numpy()
+        y = samples["y_port"].to_numpy(int)
+        P = np.zeros((len(samples), self.K))
+        n = np.zeros(len(samples))
+        for tr, te in GroupKFold(self.n_folds).split(
+                keys, groups=samples["ship_id"]):
+            P[te], n[te] = self._encode(self._table(keys[tr], y[tr]),
+                                        keys[te])
+        return P, n

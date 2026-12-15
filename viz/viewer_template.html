@@ -61,6 +61,7 @@ label.sw{display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--mu
       <div class="kpi"><b id="kLeft">-</b><span>hours left (truth)</span></div>
       <div class="kpi"><b id="kNll">-</b><span>score here (NLL)</span></div>
     </div>
+    <div class="card"><h2>What the crew says (an input)</h2><div id="crew" class="note"></div></div>
     <div class="card"><h2>Where: next stop</h2><div id="where"></div></div>
     <div class="card"><h2 id="whenTitle">When: hours left</h2><svg id="when" width="100%" height="120" role="img" aria-label="Probability of each time bin"></svg>
       <div class="note">Bins of hours left. The green tick marks the true arrival.</div></div>
@@ -170,6 +171,9 @@ function panel() {
   const t = trip(), steps = t.steps; if (!steps.length) return;
   const si = Math.min(steps.length - 1, Math.round(pos)), s = steps[si];
   document.getElementById('kElapsed').textContent = s.t.toFixed(1);
+  const cd = (s.crew_dest || '').trim(), ce = s.crew_eta_h;
+  document.getElementById('crew').textContent = (cd ? `Destination typed: "${cd}"` : 'No destination typed')
+    + (ce == null ? ', no usable ETA.' : `, ETA ${ce >= 0 ? 'in ' + ce.toFixed(1) + ' h' : Math.abs(ce).toFixed(1) + ' h ago (stale)'}.`);
   document.getElementById('kLeft').textContent = reveal.checked ? s.hours_left.toFixed(1) : '?';
   const e = D.time_edges; let tb = 0; while (tb < e.length - 2 && e[tb + 1] != null && s.hours_left >= e[tb + 1]) tb++;
   const pj = Math.max(s.p_true * s.when_true[tb], 1e-6);

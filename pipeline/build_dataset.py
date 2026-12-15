@@ -70,6 +70,13 @@ TIME_EDGES = [
 ]  # == metric.py (inf as 1e9)
 SEED = 2026
 MAX_TRIPS_SHIP_WEEK = 2  # scheduled ferries would dominate otherwise
+# One test trip per ship: with several, the origin of a ship's next trip
+# (its first track points, its src_class) gives away where the previous one
+# ended. Measured on the first build: 63 % of the test trips had their
+# destination among the origins of the same ship's other test trips, and
+# exploiting it gained 0.25 nats. Train keeps all trips (labels are given).
+ONE_TEST_TRIP_PER_SHIP = True
+CUT_LO, CUT_HI = 0.1, 0.9  # each trip is cut once, uniformly in between
 
 
 def h01(s: str) -> float:
@@ -148,6 +155,13 @@ def main():
         )
 
     train, test = cap(train), cap(test)
+    if ONE_TEST_TRIP_PER_SHIP:
+        test = (
+            test.with_columns(pl.Series("_r", rng.random(test.height)))
+            .with_columns(pl.col("_r").rank("ordinal").over("imo").alias("_k"))
+            .filter(pl.col("_k") == 1)
+            .drop("_r", "_k")
+        )
     print(
         "cap per ship-week: train",
         n_before[0],
@@ -242,7 +256,7 @@ def main():
 
     # ---- one cut per trip ---------------------------------------------------
     def cuts(df):
-        u = rng.uniform(0.2, 0.8, df.height)
+        u = rng.uniform(CUT_LO, CUT_HI, df.height)
         return (
             df.with_columns(pl.Series("u", u))
             .with_columns(

@@ -59,6 +59,9 @@ def leakage():
             100 * float((kte.region == "B").mean()), 1
         ),
         "ships in training": int(ktr.imo.nunique()),
+        "max test trips per ship (chaining check)": int(
+            kte.groupby("imo").size().max()
+        ),
     }
 
 
