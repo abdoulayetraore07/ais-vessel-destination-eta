@@ -1,7 +1,7 @@
-"""Zip the participant data (no private labels) for a GitHub release.
+"""Zip the participant data (no private labels) for the repository.
 
     BENCHOPT_DATA_HOME=... python tools/make_data_release.py
-    -> ais_where_when_data.zip, to attach to the release ``data-v1``
+    -> ais_where_when_data.zip, to copy into ``data_release/`` and commit
        (the URL in benchmark/datasets/real.py).
 """
 import os

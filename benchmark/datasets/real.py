@@ -42,13 +42,12 @@ from benchopt.config import get_data_path
 from benchmark_utils.data import load_meta, load_split, save_split
 
 SALT = "ais-public-private-2026"
-# Prepared participant data (no private labels), attached to a release of
-# the repository by tools/make_data_release.py.
+# Prepared participant data (no private labels), built by
+# tools/make_data_release.py and versioned in data_release/.
 DATA_URL = os.environ.get(
     "AIS_DATA_URL",
     "https://github.com/abdoulayetraore07/ais-vessel-destination-eta"
-    "/releases/download/data-v1/"
-    "ais_where_when_data.zip")
+    "/raw/main/data_release/ais_where_when_data.zip")
 
 
 def _is_public(ship_id):

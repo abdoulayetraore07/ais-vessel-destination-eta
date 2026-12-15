@@ -16,3 +16,5 @@ _codabench/
 _ci_data/
 ais_data/
 ais_where_when_data.zip
+# Participant data zip, versioned on purpose (no private labels)
+!data_release/ais_where_when_data.zip
