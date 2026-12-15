@@ -68,4 +68,7 @@ for reading, not ground truth.
 
 | set | trips | ships |
 |---|---|---|
-⟨SIZE_TABLE⟩
+| train (June-October 2026) | 38,256 | 5,590 |
+| public test (Nov-Dec 2026) | 4,977 | 1,684 |
+| private test (Nov-Dec 2026) | 4,963 | 1,632 |
+| **all** | **48,196** | **6,677** |

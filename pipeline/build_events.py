@@ -23,7 +23,7 @@ COMPACT = Path(
     sys.argv[1] if len(sys.argv) > 1 else str(DATA_ROOT / "compact")
 )
 WORK = Path(sys.argv[2] if len(sys.argv) > 2 else str(DATA_ROOT / "work"))
-NB = 8
+NB = 32  # ship buckets (memory bound: ~6M rows each over 6 months)
 
 
 def main():

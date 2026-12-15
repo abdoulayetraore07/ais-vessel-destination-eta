@@ -20,7 +20,7 @@ DATA_ROOT = Path(os.environ.get("AIS_DATA", "ais_data"))  # organizer data root
 WORK = Path(sys.argv[1] if len(sys.argv) > 1 else str(DATA_ROOT / "work"))
 OUT = Path(sys.argv[2] if len(sys.argv) > 2 else str(DATA_ROOT / "challenge"))
 COMPACT = Path(str(DATA_ROOT / "compact"))
-NB = 8
+NB = 32  # ship buckets (memory bound: ~6M rows each over 6 months)
 # Organizer secret: with it, anyone could recompute the anonymous ids from
 # public IMO numbers. Never commit it.
 SALT = os.environ["AIS_SALT"]
@@ -251,6 +251,12 @@ def norm_dest(e):
     )
 
 
+JUNK = (
+    r"UNKNOWN|^NONE$|^N A$|^NA$|ORDERS|^TBA$|^TBN$|FISHING|^SEA$|"
+    r"SOLBOLAGET|BOLAGET|^AT SEA$|^PILOT"
+)
+
+
 def name_classes(classes):
     """Name each port class after the destination most often typed by the
     crews of the training trips that ended there (organizer-side: the crew
@@ -263,6 +269,7 @@ def name_classes(classes):
         crew.join(lab, on="sample_id")
         .with_columns(norm_dest(pl.col("destination")).alias("dest"))
         .filter(pl.col("dest").str.len_chars() >= 3)
+        .filter(~pl.col("dest").str.contains(JUNK))
     )
     top = (
         d.group_by("y_port", "dest")
@@ -274,7 +281,7 @@ def name_classes(classes):
             (pl.col("len").first() / pl.col("len").sum()).alias("top_share"),
         )
     )
-    classes = classes.join(
+    classes = classes.drop("top", "top_share", strict=False).join(
         top, left_on="class_id", right_on="y_port", how="left"
     )
     classes = classes.with_columns(
@@ -285,7 +292,7 @@ def name_classes(classes):
                     pl.lit("Port "),
                     pl.col("class_id").cast(pl.String),
                     pl.lit(" ("),
-                    pl.col("top").fill_null("?"),
+                    pl.col("top").fill_null("unnamed"),
                     pl.lit(")"),
                 ]
             )

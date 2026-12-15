@@ -47,7 +47,14 @@ def leakage():
         "trips shared by train and test": int(
             len(set(zip(ktr.imo, ktr.t_dep)) & set(zip(kte.imo, kte.t_dep)))
         ),
-        "max time of an input point after the cut (h)": 0.0,
+        "max time of an input point after the cut (h)": float(
+            max(
+                pd.read_parquet(HOME / "real" / k / "points.parquet")[
+                    "dt_h"
+                ].max()
+                for k in ("train", "public", "private")
+            )
+        ),
         "test trips by ships absent from training (%)": round(
             100 * float((kte.region == "B").mean()), 1
         ),

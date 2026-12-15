@@ -120,10 +120,12 @@ def tabular_features(data, classes):
     lat, lon = f["lat"].to_numpy(), f["lon"].to_numpy()
     cog = last["cog"].fillna(0).to_numpy()
     c = classes.dropna(subset=["lat", "lon"])
+    extra = {}
     for k, la, lo in c[["class_id", "lat", "lon"]].itertuples(index=False):
-        f[f"d_{k}"] = haversine_km(lat, lon, la, lo)
-        f[f"a_{k}"] = np.cos(np.radians(bearing_deg(lat, lon, la, lo) - cog))
-    return f
+        extra[f"d_{k}"] = haversine_km(lat, lon, la, lo)
+        extra[f"a_{k}"] = np.cos(np.radians(bearing_deg(lat, lon, la, lo)
+                                            - cog))
+    return pd.concat([f, pd.DataFrame(extra, index=f.index)], axis=1)
 
 
 SPLIT_TABLES = ("samples", "points", "congestion")

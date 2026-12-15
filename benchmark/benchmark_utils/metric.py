@@ -19,8 +19,9 @@ under-confident. It splits exactly into a "where" and a "when" part,
     -log P(k, b) = -log P(k)  -  log P(b | k),
 
 which the leaderboard also reports. ``P_MIN`` caps the cost of a single
-confident mistake at -log(1e-6) = 13.8 nats, about 3x the cost of the
-uninformed floor, so that a handful of samples cannot decide the ranking.
+confident mistake at -log(1e-6) = 13.8 nats, about twice the score of a
+uniform guess over the 82 x 13 cells (log 1066 = 7.0), so that a handful
+of samples cannot decide the ranking.
 """
 
 import numpy as np

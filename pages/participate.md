@@ -1,27 +1,27 @@
 # How to participate
 
 Each section below is a short summary. The
-[starting kit](https://github.com/⟨REPO⟩/blob/main/starting_kit.ipynb) gives
+[starting kit](https://github.com/OWNER/ais-where-when/blob/main/starting_kit.ipynb) gives
 the full argument, with the data analysis behind each choice, and the
-[interactive viewer](https://github.com/⟨REPO⟩/blob/main/viz/) shows the
+[interactive viewer](https://github.com/OWNER/ais-where-when/blob/main/viz/) shows the
 task live.
 
 ## The task
 
 Every commercial ship in Danish waters broadcasts its position, speed and
-course every few seconds (AIS). We cut ⟨N_TRIPS⟩ trips of ⟨N_SHIPS⟩ cargo
+course every few seconds (AIS). We cut 48,196 trips of 6,677 cargo
 ships, tankers and passenger ships at a random moment, between 20 % and
 80 % of their duration. From the track observed so far, predict jointly:
 
-- **where** the ship will stop next: one of ⟨K_PORTS⟩ ports, one of
-  ⟨K_GATES⟩ exits of the covered area (the ship leaves the area, going on
+- **where** the ship will stop next: one of 69 ports, one of
+  12 exits of the covered area (the ship leaves the area, going on
   to the North Sea, the Baltic or Norway), or "elsewhere" (a rare place);
 - **when**: the hours left, in 13 bins (0-1, 1-2, 2-3, 3-4, 4-6, 6-8, 8-12,
   12-16, 16-24, 24-36, 36-48, 48-72, more than 72 h).
 
 Port authorities, pilots, tug and berth operators plan with the arrival of
-ships, and the crew-typed destination and ETA of the AIS message are often
-missing, stale or vague. A forecast with honest uncertainty ("70 % Aarhus
+ships. The destination and ETA of the AIS message are free text typed by
+the crew, and about a quarter of the test trips carry no usable ETA. A forecast with honest uncertainty ("70 % Aarhus
 in 4 to 6 h, 20 % it leaves towards the Baltic") is what they can plan
 with: a single guess is not.
 
@@ -44,14 +44,14 @@ two ways (starting kit, section 4).
 
 ## The split
 
-- **Training set**: trips that arrived before 1 November 2026 (⟨N_TRAIN⟩
+- **Training set**: trips that arrived before 1 November 2026 (38,256
   trips).
 - **Test sets**: trips that departed from 2 November to 4 December 2026
-  (⟨N_TEST⟩ trips), later than all the training data: you forecast the
+  (9,940 trips), later than all the training data: you forecast the
   future, as in real use. They are split at random **by ship** into a
   **public** set (live leaderboard) and a **private** set (final ranking).
-- **New ships**: ⟨HELD_PCT⟩ % of the ships are absent from the training set
-  on purpose. About ⟨PCT_B⟩ % of the test trips are by ships your model has
+- **New ships**: 15 % of the ships are absent from the training set
+  on purpose. About 28 % of the test trips are by ships your model has
   never seen; the leaderboard reports them apart (`NLL new ships`).
 - Dates are removed: you get hours since departure, hour of day and day of
   week. Ships get an anonymous `ship_id`, stable across all sets.
@@ -113,8 +113,12 @@ Select your models on the CV score rather than on the public one.
 
 | Model | NLL (CV) | NLL (public) | new ships (public) | top-1 |
 |---|---|---|---|---|
-⟨BASELINE_TABLE⟩
+| `Dummy` | 5.56 | 5.45 | 5.23 | 16% |
+| `kNN-wake` | 3.84 | 3.58 | 3.43 | 49% |
+| `GRU-joint` | 3.35 | 3.15 | 2.95 | 57% |
+| `HGB-factorized` (sample submission) | 3.12 | 2.92 | 2.82 | 60% |
+| `Ensemble` | 3.01 | 2.86 | 2.75 | 60% |
 
 The crew's own Destination and ETA fields, which you do not get, turned
-into the same kind of forecast, score ⟨CREW_NLL⟩ on the test set
+into the same kind of forecast, score 3.66 on the test set
 (starting kit, section 6).

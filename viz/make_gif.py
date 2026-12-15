@@ -57,7 +57,7 @@ frames = [
 
 fig = plt.figure(figsize=(9.6, 5.4), dpi=90, facecolor=SEA)
 ax = fig.add_axes([0, 0, 0.62, 1], facecolor=SEA)
-bx = fig.add_axes([0.66, 0.45, 0.31, 0.42], facecolor=SEA)
+bx = fig.add_axes([0.66, 0.45, 0.31, 0.36], facecolor=SEA)
 tx = fig.add_axes([0.66, 0.08, 0.31, 0.25], facecolor=SEA)
 land = (
     D["land"]["coordinates"]
@@ -85,7 +85,7 @@ def base():
                 ms=3,
                 color="#5b86a6" if c["kind"] == "gate" else "#9fc3dc",
             )
-    ax.set_xlim(4 * KX, 16 * KX)
+    ax.set_xlim(2.8 * KX, 16.2 * KX)
     ax.set_ylim(53.4, 59.2)
     ax.set_aspect("equal")
     ax.axis("off")
@@ -131,30 +131,19 @@ def frame(i):
             color=TRUE,
             fontsize=9,
         )
-    ax.text(
-        0.02,
-        0.97,
-        "Where and when?",
-        transform=ax.transAxes,
-        color=INK,
-        fontsize=14,
-        weight="bold",
-        va="top",
-    )
-    ax.text(
-        0.02,
-        0.91,
-        f"{t['ship_type']} ship, {s['t']:.1f} h sailed, "
-        f"{s['hours_left']:.1f} h to go",
-        transform=ax.transAxes,
-        color=MUTE,
-        fontsize=9.5,
-        va="top",
-    )
+    for txt in list(fig.texts):
+        txt.remove()
+    fig.text(0.66, 0.965, "Where and when?", color=INK, fontsize=14,
+             weight="bold", va="top")
+    fig.text(0.66, 0.915, f"{t['ship_type']} ship, {s['t']:.1f} h sailed, "
+             f"{s['hours_left']:.1f} h to go", color=MUTE, fontsize=9.5,
+             va="top")
     # where
     bx.clear()
     bx.set_facecolor(SEA)
     top = s["top"][:5]
+    if t["dst"] not in [k for k, _ in top]:  # always show the truth
+        top = top[:4] + [[t["dst"], s["p_true"]]]
     names = [name(C[k]) for k, _ in top][::-1]
     vals = [p for _, p in top][::-1]
     cols = [TRUE if k == t["dst"] else ACC for k, _ in top][::-1]

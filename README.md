@@ -6,7 +6,7 @@ A [Codabench](https://www.codabench.org) challenge powered by
 
 A commercial ship is caught in the middle of a trip in Danish waters. From
 the AIS track it has sailed so far, predict **where** it will stop next
-(one of ⟨K_PORTS⟩ ports, one of ⟨K_GATES⟩ exits of the covered area, or
+(one of 69 ports, one of 12 exits of the covered area, or
 elsewhere) and **when** (13 bins of hours left), as one joint probability
 table. Score: the negative log-likelihood of what really happened, split
 into a *where* and a *when* part.
@@ -15,8 +15,8 @@ into a *where* and a *when* part.
 alt="A ship in mid-trip and the model's bets on its next stop"></p>
 
 - **Data**: six months (June to December 2026) of AIS messages of the
-  [Danish Maritime Authority](http://aisdata.ais.dk/), ⟨N_RAW⟩ billion
-  messages turned into ⟨N_TRIPS⟩ trips of ⟨N_SHIPS⟩ ships. *Contains data
+  [Danish Maritime Authority](http://aisdata.ais.dk/), 3.9 billion
+  messages turned into 48,196 trips of 6,677 ships. *Contains data
   from the Danish Maritime Authority, used in accordance with the conditions
   for the use of Danish public data.*
 - **Split**: trained on June-October, tested on November-December (the
@@ -24,7 +24,8 @@ alt="A ship in mid-trip and the model's bets on its next stop"></p>
   private test sets split by ship.
 - **Baselines**: `Dummy` (prior), `kNN-wake` (past ships that sailed here),
   `HGB-factorized` (the sample submission: gradient boosting, calibrated),
-  `GRU-joint` (a recurrent network on the track).
+  `GRU-joint` (a recurrent network on the track), `Ensemble` (a weighted
+  pool of the three). Public NLL: 5.45, 3.58, 2.92, 3.15, 2.86.
 - **Human reference**: the crew-typed Destination and ETA, kept out of the
   inputs, scored as a forecast.
 - **Viewer**: [`viz/viewer.html`](viz/viewer.html), replay 40 trips and the
@@ -79,13 +80,14 @@ it.
 | `benchmark/benchmark_utils/base_solver.py` | the submission contract (`CompetSolver`) |
 | `benchmark/datasets/real.py` | `prepare()` downloads the data (participants) or builds the splits (organizers) |
 | `benchmark/datasets/simulated.py` | synthetic ships with a learnable signal, for smoke tests and CI |
-| `benchmark/solvers/` | `Dummy`, `kNN-wake`, `HGB-factorized` (sample submission), `GRU-joint` |
+| `benchmark/solvers/` | `Dummy`, `kNN-wake`, `HGB-factorized` (sample submission), `GRU-joint`, `Ensemble` |
 | `ingestion_program/`, `scoring_program/` | the Codabench programs |
 | `competition.yaml`, `pages/` | the competition and its pages |
 | `pipeline/` | organizer pipeline: raw DMA files to trips, features and labels |
 | `analysis/` | organizer analyses: crew reference, numbers of the starting kit |
 | `viz/` | demo generator, interactive viewer, GIF |
-| `tools/` | bundle, CI data, data release, Docker |
+| `tools/` | bundle, CI data, data release, time capsule, Docker |
+| `docs/` | red-team audit, time capsule procedure |
 
 ## Running locally
 

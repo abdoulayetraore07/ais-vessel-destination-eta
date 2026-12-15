@@ -179,8 +179,8 @@ print(f"Takeaway: trips last from 1 hour to a week (median {dur.median():.0f} h)
 #
 # Ports, pilots, tugs, terminals and traffic centres plan with the arrival
 # of ships. AIS carries a *Destination* and an *ETA* typed by the crew, but
-# they are free text, often missing, stale, or about the final port of a
-# voyage that first calls elsewhere (section 6 measures it). A forecast
+# they are free text, typed by hand, and the ETA is missing or unusable on
+# about a quarter of the trips (section 6 measures what they are worth). A forecast
 # from the movement itself, updated as the ship sails, is what a planner
 # needs; and since a ship in the middle of the Kattegat can still go two
 # ways, the useful answer is a **distribution**, not a single guess.
@@ -229,7 +229,9 @@ ax.set_xlabel("hours left (bin start)")
 ax.set_ylabel("training trips")
 ax.set_title("Hours left at the cut")
 plt.show()
-print("Takeaway: the bins are finer where it matters (the last hours) and every bin is populated.")
+counts = np.bincount(yb, minlength=N_BINS)
+print(f"Takeaway: the bins are finer where it matters (the last hours); the rarest bin still "
+      f"holds {counts.min()} training trips.")
 
 # %% [markdown]
 # ## 4. The metric, and why not the obvious one
@@ -314,11 +316,13 @@ m_knn = WakeKNN(meta).fit(train)
 test_score = all_scores(public.samples, m_knn.predict(public), "x")["nll_x"]
 print(f"kNN-wake  CV random split {naive:.3f} | CV by ship {grouped:.3f} | "
       f"public test {test_score:.3f}   ({time.time() - t0:.0f} s)")
-print("Takeaway: " + (
-    "the random split is optimistic, the ship-grouped CV is closer to the test score: "
-    "grouping by ship is the right CV." if naive < grouped else
-    "on this baseline the two CV schemes agree; grouping by ship stays the safe choice, "
-    "since a model that memorizes ships would gain from a random split."))
+print(f"Takeaway: the random split scores {grouped - naive:+.2f} nats better than the "
+      "ship-grouped one: with trips of the same ship on both sides, CV flatters the model. "
+      "Grouping by ship is the honest CV. (The test months happen to be a little easier than "
+      "the training months, so CV and test differ in level, not in ranking.)"
+      if naive < grouped else
+      "Takeaway: on this baseline the two CV schemes agree; grouping by ship stays the safe "
+      "choice, since a model that memorizes ships would gain from a random split.")
 
 # %% [markdown]
 # **No look-ahead in the inputs.** Every input is known at the cut: the
@@ -363,7 +367,7 @@ print("Takeaway: " + ("the sets are close; the shift that remains is the season 
 # %% [markdown]
 # ## 6. Baselines: the data can answer the question
 #
-# Four baselines are in `benchmark/solvers/`:
+# Five baselines are in `benchmark/solvers/`:
 #
 # | solver | idea |
 # |---|---|
@@ -371,6 +375,7 @@ print("Takeaway: " + ("the sets are close; the shift that remains is the season 
 # | `kNN-wake` | "in the wake of others": past ships that were here, heading this way, went... |
 # | `HGB-factorized` (sample submission) | gradient boosting for where, and for log(hours) to each candidate destination; calibrated |
 # | `GRU-joint` | a recurrent network on the track, one softmax over the K x 13 table |
+# | `Ensemble` | a weighted pool of the three, weights fitted on held-out ships (a stretch goal, not a ceiling) |
 #
 # The organizers ran them through the platform code (3 ship-grouped folds,
 # public and private test sets):
@@ -406,10 +411,30 @@ print(f"Takeaway: the best baseline gains {res.nll_public['Dummy'] - best:.2f} n
 # The **crew reference** turns the Destination and ETA typed by the crew
 # (not given to you) into the same kind of forecast: P(next stop | typed
 # string) learned on the training trips, and a distribution around the
-# typed ETA. It is an organizer-side measure of "what the ship says".
+# typed ETA. It is an organizer-side measure of "what the ship says". The
+# table splits the comparison into *where* and *when*.
 
 # %%
-print({k: (round(v, 3) if isinstance(v, float) else v) for k, v in crew.items()})
+hgb_row = res.loc["HGB-factorized"]
+cmp_ = pd.DataFrame({
+    "crew Destination/ETA": [crew["nll_test"], crew["where_test"], crew["when_test"], crew["top1_test"]],
+    "HGB-factorized (public)": [hgb_row.nll_public, hgb_row.where_public, hgb_row.when_public,
+                                hgb_row.top1_public]},
+    index=["NLL", "where", "when", "top-1 destination"]).round(3)
+print(f"Crew strings: {crew['share_known_string']:.0%} of test trips carry a destination "
+      f"string seen in training, {crew['share_with_eta']:.0%} a usable ETA.")
+w_crew = crew["where_test"] < hgb_row.where_public
+t_crew = crew["when_test"] < hgb_row.when_public
+print("Takeaway: " + {
+    (True, False): "the crew's string tells *where* better than the track, but the track "
+                   "tells *when* much better: they carry different information, and a model "
+                   "that reads the movement as well as a crew knows its destination is still "
+                   "to be built.",
+    (False, False): "the track beats what the crew typed on both where and when.",
+    (True, True): "the crew's information beats the sample model on both parts: room above.",
+    (False, True): "the track tells where better, the crew's ETA tells when better.",
+}[(w_crew, t_crew)])
+cmp_
 
 # %% [markdown]
 # ### The sample submission, step by step
@@ -527,13 +552,27 @@ print(f"Takeaway: mean gap to the diagonal {gap:.3f}: " + (
 
 # %% [markdown]
 # **New ships.** The leaderboard reports the trips of ships never seen in
-# training apart (`NLL new ships`). A model that memorizes ships scores
-# well on the others only:
+# training apart (`NLL new ships`). Raw scores of the two groups are not
+# comparable (they do not sail the same trips: new ships are more often in
+# transit), so we compare each model's **gain over Dummy** in each group:
+# a model that relies on knowing the ship gains less on new ships.
 
 # %%
-print(res[["nll_public_A", "nll_public_B"]].round(3))
-print("Takeaway: every model loses on new ships; the gap measures how much a model "
-      "relies on knowing the ship rather than reading its track.")
+seen_ships = set(train.samples.ship_id)
+is_new = ~public.samples.ship_id.isin(seen_ships)
+kind_pub = classes.set_index("class_id").kind.reindex(public.samples.y_port).to_numpy()
+print(f"trips ending at an exit: known ships {np.mean(kind_pub[~is_new] == 'gate'):.0%}, "
+      f"new ships {np.mean(kind_pub[is_new] == 'gate'):.0%}")
+gain = pd.DataFrame({
+    "gain over Dummy, known ships": res.loc["Dummy", "nll_public_A"] - res.nll_public_A,
+    "gain over Dummy, new ships": res.loc["Dummy", "nll_public_B"] - res.nll_public_B,
+}).drop(index="Dummy").round(3)
+gain["new / known"] = (gain.iloc[:, 1] / gain.iloc[:, 0]).round(2)
+print(gain)
+worst = gain["new / known"].idxmin()
+print(f"Takeaway: every model keeps most of its gain on new ships ({gain['new / known'].min():.0%} "
+      f"to {gain['new / known'].max():.0%} of it); {worst} depends most on knowing the ship. "
+      "The trajectory, not the ship's identity, carries most of the signal.")
 
 # %% [markdown]
 # ## 8. Submit
