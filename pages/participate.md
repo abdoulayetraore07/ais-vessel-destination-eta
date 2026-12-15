@@ -1,41 +1,71 @@
 # How to participate
 
 Each section below is a short summary. The
-[starting kit](TODO-link-to-the-starting-kit-notebook) gives the full argument,
-with the data analysis behind each choice.
+[starting kit](https://github.com/⟨REPO⟩/blob/main/starting_kit.ipynb) gives
+the full argument, with the data analysis behind each choice, and the
+[interactive viewer](https://github.com/⟨REPO⟩/blob/main/viz/) shows the
+task live.
 
 ## The task
 
-**TODO:** one paragraph: the data, what is predicted from what, and why it
-matters.
-In this template: a binary classification of tabular samples.
+Every commercial ship in Danish waters broadcasts its position, speed and
+course every few seconds (AIS). We cut ⟨N_TRIPS⟩ trips of ⟨N_SHIPS⟩ cargo
+ships, tankers and passenger ships at a random moment, between 20 % and
+80 % of their duration. From the track observed so far, predict jointly:
+
+- **where** the ship will stop next: one of ⟨K_PORTS⟩ ports, one of
+  ⟨K_GATES⟩ exits of the covered area (the ship leaves the area, going on
+  to the North Sea, the Baltic or Norway), or "elsewhere" (a rare place);
+- **when**: the hours left, in 13 bins (0-1, 1-2, 2-3, 3-4, 4-6, 6-8, 8-12,
+  12-16, 16-24, 24-36, 36-48, 48-72, more than 72 h).
+
+Port authorities, pilots, tug and berth operators plan with the arrival of
+ships, and the crew-typed destination and ETA of the AIS message are often
+missing, stale or vague. A forecast with honest uncertainty ("70 % Aarhus
+in 4 to 6 h, 20 % it leaves towards the Baltic") is what they can plan
+with: a single guess is not.
 
 ## The metric
 
-**TODO:** the metric, whether higher or lower is better, and why it fits
-the use case. In this template: **accuracy** (higher is better).
+You predict a **probability table** `P[i, k, b]` (sample x destination x
+time bin), and are scored by the **mean negative log-likelihood** of what
+really happened, lower is better:
+
+    NLL = mean_i  -log max(P[i, k_i, b_i], 1e-6)
+
+It is a strictly proper score: you score best, on average, by reporting the
+probabilities you actually believe, neither over- nor under-confident. It
+splits exactly into **where** (`-log P(k)`) plus **when** (`-log P(b | k)`),
+both shown on the leaderboard. The floor at 1e-6 caps the cost of a single
+confident mistake at 13.8, so a handful of trips cannot decide the ranking.
+Why not top-1 accuracy plus an ETA error? Because they reward a confident
+single guess, which is exactly what is not useful when a ship can still go
+two ways (starting kit, section 4).
 
 ## The split
 
-**TODO:** the unit held out (rows, patients, sites, time periods) and the
-generalization it measures. If the test sets differ from the training set on
-purpose (new sites, later dates), say so.
+- **Training set**: trips that arrived before 1 November 2026 (⟨N_TRAIN⟩
+  trips).
+- **Test sets**: trips that departed from 2 November to 4 December 2026
+  (⟨N_TEST⟩ trips), later than all the training data: you forecast the
+  future, as in real use. They are split at random **by ship** into a
+  **public** set (live leaderboard) and a **private** set (final ranking).
+- **New ships**: ⟨HELD_PCT⟩ % of the ships are absent from the training set
+  on purpose. About ⟨PCT_B⟩ % of the test trips are by ships your model has
+  never seen; the leaderboard reports them apart (`NLL new ships`).
+- Dates are removed: you get hours since departure, hour of day and day of
+  week. Ships get an anonymous `ship_id`, stable across all sets.
 
-Your model is trained and scored with 5-fold cross-validation on the
-training data, then each fold's model predicts the test sets. Every score is
-averaged over the 5 folds.
-
-- **CV column**: the cross-validation score.
-- **Public column** (live feedback): a public test set.
-- **Private / final ranking** (hidden): a private test set. Do not overfit
-  the public column.
+Your code is trained on the platform with **3-fold cross-validation grouped
+by ship** on the training set (`NLL (CV)`: always on ships the fold model
+never saw). Each fold model predicts the test sets, and the scores are
+averaged over the folds.
 
 ## What you submit
 
-A single **`submission.py`** defining `class Solver(CompetSolver)`. All your
-Python code must live in this one file: the platform loads it on its own, so
-it cannot import other `.py` files you ship. You may add non-code files next
-to it (model weights, configs) and read them from `meta["submission_dir"]`.
+A single **`submission.py`** defining `class Solver(CompetSolver)`. All
+your Python code lives in this one file; you may add non-code files (model
+weights, configs) next to it and read them from `meta["submission_dir"]`.
 
 ```python
 from benchmark_utils.base_solver import CompetSolver
@@ -45,36 +75,46 @@ class Solver(CompetSolver):
     name = "submission"
 
     def get_model(self, meta):
-        # build your (untrained) model
+        # meta["classes"]: the K destinations (id, kind, name, lat, lon)
+        # meta["places"]: ports and anchorages of the congestion columns
+        # meta["time_edges"]: the 13 time bins (hours)
         ...
 
-    def fit(self, model, X_train, y_train):
-        # optional: train it (default: model.fit(X_train, y_train))
+    def fit(self, model, train):
+        # optional, default model.fit(train). `train` is an AISData:
+        # train.samples (one row per trip, targets y_port and y_hours),
+        # train.points (the observed track), train.congestion
         ...
 ```
 
-Your trained model must expose `predict(X) -> ndarray (n_samples,)`. The
-platform **trains your code**, once per fold, then evaluates it. Copy
-`benchmark/solvers/random-forest.py`, a working baseline, to
-`my_submission/submission.py`.
+The trained model must expose `predict(data) -> ndarray (n, K, 13)`, rows
+in the order of `data.samples`. Start from
+`benchmark/solvers/hgb_factorized.py` (the sample submission). The other
+baselines (`kNN-wake`, `GRU-joint`) show other routes.
+
+Limits: one hour for the whole run (3 trainings + predictions), 5
+submissions a day, no internet access needed or allowed for the data. The
+image has Python 3.12, numpy, pandas, scikit-learn, PyTorch and benchopt.
 
 ## Run it locally, same code as the server
 
-`local_config.yml` sets the dataset, the solvers, the seed and the 5 folds
-of a local run. Add your `my_submission/submission.py` to its `solver` list,
-then:
-
 ```bash
 pip install -r requirements.txt
-benchopt prepare benchmark --config local_config.yml   # builds the data
-benchopt run benchmark --config local_config.yml
+benchopt prepare benchmark -d Real                  # copies the data
+benchopt run benchmark --config local_config.yml    # Dummy + sample
+benchopt run benchmark --config local_config.yml -s my_submission/submission.py
 ```
 
-A command-line option overrides the file, e.g. `-s my_submission/submission.py`
-runs your submission alone.
+The CV and public scores you get locally are the CV and public columns of
+the leaderboard: the benchmark you run *is* the benchmark the server runs.
+Select your models on the CV score rather than on the public one.
 
-The cross-validation and public scores you get locally
-(`objective_accuracy_cv` and `objective_accuracy_public`, averaged over the 5
-repetitions) are the CV and public columns of the leaderboard. The benchmark
-you run *is* the benchmark the server runs. Select your models on the CV
-score rather than on the public one.
+## Baselines
+
+| Model | NLL (CV) | NLL (public) | new ships (public) | top-1 |
+|---|---|---|---|---|
+⟨BASELINE_TABLE⟩
+
+The crew's own Destination and ETA fields, which you do not get, turned
+into the same kind of forecast, score ⟨CREW_NLL⟩ on the test set
+(starting kit, section 6).

@@ -1,5 +1,14 @@
 """Real dataset: ``prepare`` builds the splits, ``get_data`` only loads them.
 
+Participants:
+
+    benchopt prepare benchmark -d Real
+
+downloads the prepared data (train, public test with labels, private test
+without labels; about 30 MB) from ``DATA_URL``.
+
+Organizers (``AIS_SOURCE`` set):
+
     AIS_SOURCE=<organizer output> benchopt prepare benchmark -d Real
 
 The raw data are the AIS reports of the Danish Maritime Authority (several
@@ -33,6 +42,12 @@ from benchopt.config import get_data_path
 from benchmark_utils.data import load_meta, load_split, save_split
 
 SALT = "ais-public-private-2026"
+# Prepared participant data (no private labels), attached to a release of
+# the repository by tools/make_data_release.py.
+DATA_URL = os.environ.get(
+    "AIS_DATA_URL",
+    "https://github.com/<owner>/<repo>/releases/download/data-v1/"
+    "ais_where_when_data.zip")
 
 
 def _is_public(ship_id):
@@ -47,7 +62,9 @@ class Dataset(BaseDataset):
     requirements = ["pyarrow"]
 
     def prepare(self):
-        src = Path(os.environ.get("AIS_SOURCE", "/home/user/data/challenge"))
+        if "AIS_SOURCE" not in os.environ:
+            return self._download()
+        src = Path(os.environ["AIS_SOURCE"])
         root, ref = get_data_path("real"), get_data_path("reference")
         root.mkdir(parents=True, exist_ok=True)
         ref.mkdir(parents=True, exist_ok=True)
@@ -79,6 +96,16 @@ class Dataset(BaseDataset):
             meta / "places.parquet", index=False)
         if (src / "README.md").exists():
             shutil.copy(src / "README.md", root / "README.md")
+
+    def _download(self):
+        import io
+        import urllib.request
+        import zipfile
+        root = get_data_path("real")
+        root.mkdir(parents=True, exist_ok=True)
+        print(f"[Real] downloading {DATA_URL}")
+        with urllib.request.urlopen(DATA_URL) as r:
+            zipfile.ZipFile(io.BytesIO(r.read())).extractall(root)
 
     def get_data(self):
         root = get_data_path("real")

@@ -13,8 +13,20 @@ By participating in this competition you agree to the following.
    runs or the evaluation infrastructure.
 4. **Reproducibility.** The organizers may re-run any submission to verify its
    leaderboard score. A submission that cannot be reproduced may be removed.
-5. **Data usage.** The data are provided for use within this competition
-   only.
+5. **No external AIS data, no look-up of the trips.** The test trips
+   happened in November and December 2026, and AIS data of that period is
+   public. Using any AIS data or vessel information other than the
+   competition files (the Danish Maritime Authority archive, commercial
+   AIS services, port calls, vessel registries...), to train a model or to
+   identify a ship or a trip, is cheating. So is any attempt to undo the
+   anonymization of ships and dates.
+6. **Train only on what `fit` receives.** Your code may learn only from
+   the training set passed to `fit`. Reading the competition files
+   directly from disk (for instance the public test labels) to train or
+   tune on them is cheating.
+7. **Data.** The data contain data from the Danish Maritime Authority,
+   used in accordance with the conditions for the use of Danish public
+   data. Any reuse of the competition files must carry this attribution.
 
 <!-- BEGIN DataCamp course section. Delete up to END for a general release. -->
 In the DataCamp course, cheating also results in a grade of 0 for the course

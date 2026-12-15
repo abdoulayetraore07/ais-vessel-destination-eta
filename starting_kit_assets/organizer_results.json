@@ -1,0 +1,95 @@
+{
+ "data": {
+  "n_days": 92,
+  "first_day": "2026-06-01",
+  "last_day": "2026-12-01",
+  "n_raw_reports": 2082308683,
+  "raw_zip_gb": 66.87373046875,
+  "n_class_a_in_box": 1635208812
+ },
+ "dataset": {
+  "n_trips_before_cap": 5743,
+  "n_trips_after_cap": 3778
+ },
+ "leakage": {
+  "hours between last training arrival and first test departure": 4032.0,
+  "trips shared by train and test": 0,
+  "max time of an input point after the cut (h)": 0.0,
+  "test trips by ships absent from training (%)": 57.1,
+  "ships in training": 1581
+ },
+ "crew_reference": {
+  "nll_test": 4.365787960671927,
+  "where_test": 1.9161038061889741,
+  "when_test": 2.449684154482953,
+  "top1_test": 0.44052287581699345,
+  "params": [
+   1,
+   0.2,
+   0.3
+  ],
+  "nll_test_A": 3.90502923226723,
+  "nll_test_B": 4.711620598925337,
+  "share_with_eta": 0.7830065359477124,
+  "share_known_string": 0.8209150326797385
+ },
+ "baselines": {
+  "Dummy": {
+   "nll_private": 4.884606439018722,
+   "where_private": 2.4674534786259397,
+   "when_private": 2.4171529603927806,
+   "top1_private": 0.20779220779220778,
+   "nll_private_A": 4.867538694780588,
+   "nll_private_B": 4.896359227814276,
+   "nll_cv": 4.666848018230984,
+   "where_cv": 2.3844025059473086,
+   "when_cv": 2.2824455122836755,
+   "top1_cv": 0.2200337186132605,
+   "nll_public": 4.8982505256099325,
+   "where_public": 2.4351361032433974,
+   "when_public": 2.463114422366535,
+   "top1_public": 0.20789473684210527,
+   "nll_public_A": 4.7806953911141425,
+   "nll_public_B": 4.994431999288306,
+   "train_time": 0.0004484546664874263
+  },
+  "HGB-factorized": {
+   "nll_private": 3.187718359262519,
+   "where_private": 1.2734564654092186,
+   "when_private": 1.9142618938533005,
+   "top1_private": 0.6025974025974027,
+   "nll_private_A": 3.1976419671020753,
+   "nll_private_B": 3.1808849977238776,
+   "nll_cv": 2.9510534516972187,
+   "where_cv": 1.321965802224552,
+   "when_cv": 1.6290876494726667,
+   "top1_cv": 0.5619959320828346,
+   "nll_public": 2.993995211064979,
+   "where_public": 1.1797211944344317,
+   "when_public": 1.8142740166305469,
+   "top1_public": 0.643859649122807,
+   "nll_public_A": 2.857502341181259,
+   "nll_public_B": 3.105671195515295,
+   "train_time": 27.717601599333648
+  },
+  "kNN-wake": {
+   "nll_private": 3.9117643730260707,
+   "where_private": 1.6941682863634828,
+   "when_private": 2.217596086662588,
+   "top1_private": 0.432034632034632,
+   "nll_private_A": 3.9680496075056695,
+   "nll_private_B": 3.87300655805547,
+   "nll_cv": 3.5412402550586726,
+   "where_cv": 1.6200150154107436,
+   "when_cv": 1.9212252396479288,
+   "top1_cv": 0.4534000729164874,
+   "nll_public": 3.881106283518502,
+   "where_public": 1.6756755513883732,
+   "when_public": 2.2054307321301283,
+   "top1_public": 0.4517543859649123,
+   "nll_public_A": 3.7189148824317164,
+   "nll_public_B": 4.013808338953145,
+   "train_time": 0.6635813480000555
+  }
+ }
+}

@@ -1,24 +1,36 @@
-# Template for a benchopt-powered Codabench competition
+# Where and when? Probabilistic destination and arrival of ships
 
-This repository is a template to create a machine-learning competition on
-[Codabench](https://www.codabench.org) whose evaluation is a
-[benchopt](https://benchopt.github.io) benchmark. It sets up a dummy binary
-classification task, scored by accuracy with 5-fold cross-validation (CV) and
-on a public and a private test set.
+A [Codabench](https://www.codabench.org) challenge powered by
+[benchopt](https://benchopt.github.io), built from the DataCamp
+[template](https://github.com/x-datascience-datacamp/template_codabench).
 
-**The benchmark is the competition.** Participants run locally, with
-`benchopt run`, exactly the code the server runs. The Codabench ingestion and
-scoring programs are thin wrappers around it:
+A commercial ship is caught in the middle of a trip in Danish waters. From
+the AIS track it has sailed so far, predict **where** it will stop next
+(one of ⟨K_PORTS⟩ ports, one of ⟨K_GATES⟩ exits of the covered area, or
+elsewhere) and **when** (13 bins of hours left), as one joint probability
+table. Score: the negative log-likelihood of what really happened, split
+into a *where* and a *when* part.
 
-- **Ingestion** runs the benchmark on a submission. Each repetition trains it
-  on one CV fold, scores it on the held-out part of the fold and on the
-  public test set, and returns its predictions on the private test set.
-- **Scoring** scores these predictions against the private labels, which
-  only it can read (the phase `reference_data`), and averages every score
-  over the folds.
+<p align="center"><img src="starting_kit_assets/demo.gif" width="720"
+alt="A ship in mid-trip and the model's bets on its next stop"></p>
 
-The metric lives in one place, `benchmark/benchmark_utils/metric.py`, which
-both the objective and the scoring program import.
+- **Data**: six months (June to December 2026) of AIS messages of the
+  [Danish Maritime Authority](http://aisdata.ais.dk/), ⟨N_RAW⟩ billion
+  messages turned into ⟨N_TRIPS⟩ trips of ⟨N_SHIPS⟩ ships. *Contains data
+  from the Danish Maritime Authority, used in accordance with the conditions
+  for the use of Danish public data.*
+- **Split**: trained on June-October, tested on November-December (the
+  future), with 15 % of the ships never seen in training; public and
+  private test sets split by ship.
+- **Baselines**: `Dummy` (prior), `kNN-wake` (past ships that sailed here),
+  `HGB-factorized` (the sample submission: gradient boosting, calibrated),
+  `GRU-joint` (a recurrent network on the track).
+- **Human reference**: the crew-typed Destination and ETA, kept out of the
+  inputs, scored as a forecast.
+- **Viewer**: [`viz/viewer.html`](viz/viewer.html), replay 40 trips and the
+  model's bets live (one self-contained file, open it in a browser).
+
+Start with the **[starting kit](starting_kit.ipynb)**.
 
 <!-- BEGIN DataCamp course section. Delete up to END for a general release. -->
 ## DataCamp course: instructions and grading
@@ -55,87 +67,58 @@ notebook committed **with its outputs** so it reads on GitHub without running
 it.
 <!-- END DataCamp course section. -->
 
-## Documentation and AI skills
+## Repository layout
 
-- **benchopt documentation**: <https://benchopt.github.io>. Start with the
-  [user guide](https://benchopt.github.io/stable/user_guide/) and the
-  [seeding guide](https://benchopt.github.io/stable/user_guide/controlling_randomness.html)
-  for cross-validation.
-- **Codabench documentation**: <https://docs.codabench.org>, in particular the
-  [competition bundle](https://docs.codabench.org/latest/Organizers/Benchmark_Creation/Competition-Bundle-Structure/)
-  page.
-- **AI agent skills**, in `.agents/skills/` (mirrored in `.claude/skills/`
-  for Claude Code). Coding agents (Claude Code, Codex, Copilot, Cursor,
-  Gemini CLI...) load them when you open the repository. They are plain
-  Markdown, so you can also read them yourself.
-  - `using-benchopt`: writing and running benchopt datasets, objectives and
-    solvers. It ships with benchopt and matches your installed version:
-    install it with `benchopt sync-skills` from the repository root, and
-    re-run it after a benchopt upgrade.
-  - [`codabench-benchopt`](.agents/skills/codabench-benchopt/SKILL.md):
-    designing a benchopt-powered Codabench competition.
-
-
-## Adapting the template
-
-In this order, since each step builds on the previous one:
-
-1. **Data in the benchmark.** Pick the data and decide the separation between
-   public and private parts. Rewrite `Real.prepare()` to fetch or convert
-   your raw data, cut the test sets and write the private labels apart (they
-   become the phase `reference_data`), and `Real.get_data()` to load the
-   rest. Make `Simulated` return the same keys and types.
-2. **Task, CV and metric.** Choose the metric, the CV scheme
-   (stratified, by group, by time...). Write the metric in
-   `benchmark/benchmark_utils/metric.py`. Adapt `Objective.set_data` (data
-   and `cv`), `get_objective` and `evaluate_result`, and set `n_repetitions`
-   in `phases/main/input_data/config.yaml` and `local_config.yml` to the
-   number of folds. `set_data` should accept the output of `Real.get_data`.
-3. **Submission contract.** Adapt `CompetSolver` to what `get_objective`
-   returns, then the `Dummy` floor and the sample `random-forest.py`.
-4. **Leaderboard.** Declare the keys of `scores.json` in `competition.yaml`
-   (`hidden: True` for the private ones).
-5. **Environment.** The default image,
-   `ghcr.io/x-datascience-datacamp/codabench-benchopt`, has benchopt,
-   pandas, scikit-learn and torch (CPU). If submissions need more, list it in
-   `requirements.txt`, build and push your image from `tools/Dockerfile`, and
-   set `docker_image` in `competition.yaml`. `codabench-benchopt-gpu` is the
-   CUDA variant, for a self-hosted GPU worker.
-6. **Pages, dates and quotas** in `pages/` and `competition.yaml`. The
-    Participate page summarizes the notebook.
-
-## Before opening the competition
-
-- [ ] `Dummy` and the sample submission are scored in CV, public and
-      private, and the sample submission beats `Dummy`.
-- [ ] The split has a leakage check in the notebook.
-- [ ] CI is green.
-- [ ] `bundle.zip` uploads on Codabench and scores the sample submission.
-- [ ] No `TODO` is left in `pages/`, and no `<placeholder>` in
-      `competition.yaml`.
+| Path | Content |
+|---|---|
+| `starting_kit.ipynb` (`starting_kit.py`) | the starting kit, executed with its outputs (jupytext pair) |
+| `starting_kit_assets/` | GIF, coastline, organizer-side numbers the kit shows (`organizer_results.json`) |
+| `benchmark/objective.py` | the task: 3 folds grouped by ship, scores on CV, public, regions |
+| `benchmark/benchmark_utils/metric.py` | the metric (joint NLL, where / when split), shared with scoring |
+| `benchmark/benchmark_utils/data.py` | `AISData`, the data format, and feature helpers |
+| `benchmark/benchmark_utils/base_solver.py` | the submission contract (`CompetSolver`) |
+| `benchmark/datasets/real.py` | `prepare()` downloads the data (participants) or builds the splits (organizers) |
+| `benchmark/datasets/simulated.py` | synthetic ships with a learnable signal, for smoke tests and CI |
+| `benchmark/solvers/` | `Dummy`, `kNN-wake`, `HGB-factorized` (sample submission), `GRU-joint` |
+| `ingestion_program/`, `scoring_program/` | the Codabench programs |
+| `competition.yaml`, `pages/` | the competition and its pages |
+| `pipeline/` | organizer pipeline: raw DMA files to trips, features and labels |
+| `analysis/` | organizer analyses: crew reference, numbers of the starting kit |
+| `viz/` | demo generator, interactive viewer, GIF |
+| `tools/` | bundle, CI data, data release, Docker |
 
 ## Running locally
 
-`local_config.yml` sets what a local run does: the dataset and its
-parameters, the solvers, the seed and the number of CV folds. Both
-`benchopt prepare` and `benchopt run` read it:
-
 ```bash
 pip install -r requirements.txt
-benchopt test benchmark --skip-install                     # design checks
-benchopt prepare benchmark --config local_config.yml
-benchopt run benchmark --config local_config.yml           # 5 CV folds
-benchopt run benchmark --config local_config.yml -d Simulated   # smoke test
+benchopt prepare benchmark -d Real                    # downloads the data
+benchopt run benchmark --config local_config.yml      # Dummy + sample, 3 folds
+benchopt run benchmark -d Simulated                   # smoke test, no data
+benchopt test benchmark --skip-install                # design checks
 ```
 
-A command-line option overrides its key in the file, as `-d Simulated` does
-here. The platform runs the phase config instead,
-`phases/main/input_data/config.yaml`: keep the dataset, seed and number of
-folds of the two files in sync.
+The platform runs the phase config, `phases/main/input_data/config.yaml`
+(dataset, seed 42, 3 repetitions = 3 folds): keep `local_config.yml` in
+sync.
 
-The data goes to `$BENCHOPT_DATA_HOME` (default: `benchmark/data`).
-benchopt caches `prepare`: if you delete the data or change
-`BENCHOPT_DATA_HOME`, re-run it with `--force`.
+## Organizer pipeline (rebuilding the data from scratch)
+
+Needs about 40 GB of free disk and 3-4 hours for six months (one day of
+raw data is a 600 MB zip, 3 GB of CSV, processed out of core with DuckDB).
+
+```bash
+pip install duckdb polars scikit-learn pyarrow
+pipeline/run_days.sh 2026-06-01 2026-12-11 3        # download + compact, resumable
+python pipeline/build_events.py  WORK               # stops, exits, ships
+python pipeline/build_dataset.py WORK OUT           # ports, gates, trips, splits
+python pipeline/features.py      WORK OUT           # files for participants
+python analysis/crew_reference.py OUT DATA_HOME     # human reference
+AIS_SOURCE=OUT benchopt prepare benchmark -d Real --force
+python tools/make_data_release.py                   # participant zip
+```
+
+Every random choice is seeded (`SEED = 2026`, salted hashes for ids and
+splits), so the pipeline rebuilds the same data.
 
 ## Building and testing the bundle
 
@@ -178,56 +161,15 @@ cat _codabench/scoring/scores.json
 `python tools/run_docker.py` does the same inside the Docker image (needs
 `pip install docker`).
 
-## Large data: staging it on a self-hosted worker
-
-Data too large for the bundle needs a
-[self-hosted compute worker](https://docs.codabench.org/latest/Organizers/Running_a_benchmark/Compute-Worker-Management---Setup/)
-attached to a private queue. Delete `main_phase/input_data/data/` from the
-bundle and keep its `reference_data`: ingestion then reads the data from
-`/app/data`, where the worker mounts it read-only. Prepare it once, with the
-image, from the phase `input_data` of the bundle, so that what is staged and
-what submissions run come from the same files. Then delete the staged
-`reference/` folder, which submissions could read:
-
-```bash
-docker run -e BENCHOPT_CACHE=/tmp/benchopt -v <host-data>:/app/data \
-    -v <bundle>/main_phase/input_data:/app/input_data:ro <image> \
-    benchopt prepare /app/input_data/benchmark \
-    --config /app/input_data/config.yaml
-```
-
-`BENCHOPT_CACHE` keeps the prepare cache off the read-only benchmark, and the
-container drops it, so a new staging prepares for real. Run it a second time
-with `<host-data>:/app/data:ro`, as submissions see the data: a dataset that
-still writes fails there rather than on every submission.
-
 ## CI
 
 `.github/workflows/test.yml` lints, runs `benchopt test`, smoke-runs the
-baselines on `Simulated`, then builds the bundle and runs its ingestion and
-scoring end to end on `Real`, and builds the Docker image on the CPU base
-image. If your data cannot be prepared in CI, run the end-to-end step on
-`Simulated`, which has no private labels.
+four baselines on `Simulated`, writes synthetic data in the layout of the
+prepared `Real` dataset (`tools/make_ci_data.py`, private labels included)
+and runs the bundle's ingestion and scoring end to end on it, and builds
+the Docker image.
 
-`.github/workflows/images.yml` builds and pushes the base images
-`codabench-benchopt` and `codabench-benchopt-gpu` from
-`tools/Dockerfile.base` to the GitHub container registry.
+## Credits
 
-
-## Layout
-
-| Path | Content |
-|---|---|
-| `template_starting_kit.ipynb` | skeleton of the participants' starting kit, with the EDA and the evaluation |
-| `benchmark/objective.py` | the task: what the solver receives, the CV scheme and the metric |
-| `benchmark/datasets/real.py` | the real data: `prepare()` builds the splits, `get_data()` loads them |
-| `benchmark/datasets/simulated.py` | synthetic data with the same keys, for smoke tests and CI |
-| `benchmark/benchmark_utils/base_solver.py` | the submission contract (`CompetSolver`) |
-| `benchmark/solvers/` | built-in baselines: a `Dummy` floor, and `random-forest.py`, the sample submission participants start from |
-| `ingestion_program/` | runs `benchopt run` on a submission |
-| `scoring_program/` | scores the test predictions against the labels, averages over the folds into `scores.json` |
-| `phases/main/input_data/config.yaml` | the phase: benchopt run config (dataset, seed, one CV fold per repetition) |
-| `local_config.yml` | the same run config for local runs, plus the solvers to run |
-| `competition.yaml`, `pages/` | the Codabench competition and its pages |
-| `tools/` | bundle builder, base and competition Docker images, local Docker run |
-| `.agents/skills/` | the AI agent skills above |
+Data: Danish Maritime Authority (AIS). Coastline: Natural Earth (public
+domain). Template and platform: DataCamp team, benchopt, Codabench.
