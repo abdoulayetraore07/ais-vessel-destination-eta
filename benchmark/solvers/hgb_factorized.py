@@ -11,7 +11,9 @@
   a point ETA into probabilities over the 13 time bins;
 - calibration: on 20 % of the training ships held out, a temperature for
   the destination probabilities, the Laplace scale, and a mixing weight
-  with the training prior are fitted to minimise the NLL. Boosted trees are
+  with the training prior are fitted to minimise the NLL (the models are
+  not refitted on all the data, to stay well within the time limit: set
+  ``refit=True`` to trade time for a little accuracy). Boosted trees are
   over-confident on ships they have never seen; this step is what lets the
   model beat the prior on new ships too.
 """
@@ -31,11 +33,12 @@ CAT = ["src_class", "ship_type", "nav"]
 
 class FactorizedHGB:
 
-    def __init__(self, meta, max_iter=200, seed=0):
+    def __init__(self, meta, max_iter=150, seed=0, refit=False):
         self.classes = meta["classes"]
         self.meta = meta
         self.K = len(self.classes)
         self.max_iter = max_iter
+        self.refit = refit
         self.seed = seed
         self.coords = self.classes["lat"].notna().to_numpy()
 
@@ -137,8 +140,10 @@ class FactorizedHGB:
                     if nll < best[0]:
                         best = (nll, (T, sigma * sm, lam))
         self.T_, self.sigma_, self.lam_ = best[1]
-        # refit on all the training data with the calibrated settings
-        self.where_, self.when_ = self._fit_models(f, s)
+        if self.refit:  # all the data, calibrated settings: 2x the time
+            self.where_, self.when_ = self._fit_models(f, s)
+        else:
+            self.where_, self.when_ = where, when
         return self
 
     def predict(self, data):

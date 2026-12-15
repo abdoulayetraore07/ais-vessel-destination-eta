@@ -56,7 +56,7 @@ class JointGRU:
         batch=256,
         lr=2e-3,
         seed=0,
-        time_budget_s=900,
+        time_budget_s=540,
     ):
         self.meta, self.classes = meta, meta["classes"]
         self.K = len(self.classes)
