@@ -1,0 +1,93 @@
+"""Real dataset: ``prepare`` builds the splits, ``get_data`` only loads them.
+
+    AIS_SOURCE=<organizer output> benchopt prepare benchmark -d Real
+
+The raw data are the AIS reports of the Danish Maritime Authority (several
+GB per day): the organizer pipeline (``pipeline/`` in the repository) turns
+six months of them into trips cut at a random time, the folder
+``AIS_SOURCE`` points to. ``prepare`` then:
+
+- copies the training split (targets in ``samples``);
+- splits the test trips between a **public** set (targets shipped, scored
+  as ``nll_public``) and a **private** set (no targets, scored by the
+  scoring program), at random by ship, so that the two sets are independent
+  samples of the same months;
+- writes the private targets, with each sample's region (A: ship seen in
+  training, B: new ship), to ``get_data_path("reference")``, which the
+  bundle ships in the phase ``reference_data``, read only by the scoring
+  program.
+
+Contains data from the Danish Maritime Authority, used in accordance with
+the conditions for the use of Danish public data.
+"""
+
+import hashlib
+import os
+import shutil
+from pathlib import Path
+
+import pandas as pd
+from benchopt import BaseDataset
+from benchopt.config import get_data_path
+
+from benchmark_utils.data import load_meta, load_split, save_split
+
+SALT = "ais-public-private-2026"
+
+
+def _is_public(ship_id):
+    h = hashlib.sha256(f"{SALT}{ship_id}".encode()).hexdigest()
+    return int(h[:8], 16) % 2 == 0
+
+
+class Dataset(BaseDataset):
+
+    name = "Real"
+
+    requirements = ["pyarrow"]
+
+    def prepare(self):
+        src = Path(os.environ.get("AIS_SOURCE", "/home/user/data/challenge"))
+        root, ref = get_data_path("real"), get_data_path("reference")
+        root.mkdir(parents=True, exist_ok=True)
+        ref.mkdir(parents=True, exist_ok=True)
+
+        train = load_split(src / "train")
+        save_split(train, root / "train")
+
+        test = load_split(src / "test")
+        labels = pd.read_parquet(src / "private" / "labels.parquet")
+        s = test.samples.merge(labels, on="sample_id", validate="1:1")
+        pub = s["ship_id"].map(_is_public).to_numpy()
+        public = test.subset(pub.nonzero()[0])
+        public.samples = public.samples.merge(
+            labels[["sample_id", "y_port", "y_hours"]], on="sample_id")
+        private = test.subset((~pub).nonzero()[0])
+        save_split(public, root / "public")
+        save_split(private, root / "private")
+        (s.loc[~pub, ["sample_id", "y_port", "y_hours", "region"]]
+         .set_index("sample_id").loc[private.samples["sample_id"]]
+         .reset_index().to_parquet(ref / "private.parquet", index=False))
+
+        meta = root / "meta"
+        meta.mkdir(exist_ok=True)
+        cls = pd.read_parquet(src / "classes.parquet")
+        cls[["class_id", "kind", "name", "lat", "lon", "n_train"]].to_parquet(
+            meta / "classes.parquet", index=False)
+        places = pd.read_parquet(src / "places_raw.parquet")
+        places[["place", "kind", "lat", "lon"]].to_parquet(
+            meta / "places.parquet", index=False)
+        if (src / "README.md").exists():
+            shutil.copy(src / "README.md", root / "README.md")
+
+    def get_data(self):
+        root = get_data_path("real")
+        if not (root / "train" / "samples.parquet").exists():
+            # Fail if the data has not been prepared. Use --force to bypass
+            # an eventual cache.
+            raise SystemExit(f"[Real] no data at {root}. Run "
+                             "`benchopt prepare benchmark -d Real --force`.")
+        return dict(train=load_split(root / "train"),
+                    public=load_split(root / "public"),
+                    private=load_split(root / "private"),
+                    meta=load_meta(root / "meta"))
