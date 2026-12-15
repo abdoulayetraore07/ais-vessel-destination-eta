@@ -31,7 +31,7 @@ N_FOLDS = 3
 
 class Objective(BaseObjective):
 
-    name = "ais-where-when"
+    name = "ais-vessel-destination-eta"
     url = "https://github.com/x-datascience-datacamp/template_codabench"
 
     requirements = ["scikit-learn", "pyarrow"]

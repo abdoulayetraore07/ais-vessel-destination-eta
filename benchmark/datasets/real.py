@@ -46,7 +46,8 @@ SALT = "ais-public-private-2026"
 # the repository by tools/make_data_release.py.
 DATA_URL = os.environ.get(
     "AIS_DATA_URL",
-    "https://github.com/<owner>/<repo>/releases/download/data-v1/"
+    "https://github.com/abdoulayetraore07/ais-vessel-destination-eta"
+    "/releases/download/data-v1/"
     "ais_where_when_data.zip")
 
 

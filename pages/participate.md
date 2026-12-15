@@ -1,10 +1,10 @@
 # How to participate
 
 Each section below is a short summary. The
-[starting kit](https://github.com/OWNER/ais-where-when/blob/main/starting_kit.ipynb) gives
+[starting kit](https://github.com/abdoulayetraore07/ais-vessel-destination-eta/blob/main/starting_kit.ipynb) gives
 the full argument, with the data analysis behind each choice, and the
-[interactive viewer](https://github.com/OWNER/ais-where-when/blob/main/viz/) shows the
-task live.
+[interactive viewer](https://github.com/abdoulayetraore07/ais-vessel-destination-eta/blob/main/viz/viewer.html)
+(download the file and open it in a browser) shows the task live.
 
 ## The task
 
