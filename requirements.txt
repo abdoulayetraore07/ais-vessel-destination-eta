@@ -6,3 +6,4 @@
 benchopt>=1.10
 pandas
 scikit-learn
+pyarrow

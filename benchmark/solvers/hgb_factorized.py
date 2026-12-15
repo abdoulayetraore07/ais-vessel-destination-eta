@@ -17,7 +17,6 @@
 """
 
 import numpy as np
-import pandas as pd
 from sklearn.ensemble import HistGradientBoostingClassifier as HGBC
 from sklearn.ensemble import HistGradientBoostingRegressor as HGBR
 from sklearn.model_selection import GroupShuffleSplit
@@ -59,8 +58,9 @@ class FactorizedHGB:
         rows["k"] = k
         rows["d_k"] = d.ravel()
         rows["a_k"] = a.ravel()
-        rows["eta_naive"] = np.log1p(rows["d_k"] / 1.852
-                                     / np.maximum(rows["sog_2h"], 1.0))
+        rows["eta_naive"] = np.log1p(
+            rows["d_k"] / 1.852 / np.maximum(rows["sog_2h"], 1.0)
+        )
         return rows
 
     def _cat_mask(self, cols):
@@ -68,20 +68,29 @@ class FactorizedHGB:
 
     # ---- fit -------------------------------------------------------------
     def _fit_models(self, f, y):
-        where = HGBC(max_iter=self.max_iter, learning_rate=0.1,
-                     max_leaf_nodes=31, l2_regularization=1.0,
-                     categorical_features=self._cat_mask(f.columns),
-                     early_stopping=True, validation_fraction=0.1,
-                     random_state=self.seed)
+        where = HGBC(
+            max_iter=self.max_iter,
+            learning_rate=0.1,
+            max_leaf_nodes=31,
+            l2_regularization=1.0,
+            categorical_features=self._cat_mask(f.columns),
+            early_stopping=True,
+            validation_fraction=0.1,
+            random_state=self.seed,
+        )
         where.fit(f, y["y_port"])
         rows = self._per_k(f)
         true = np.arange(len(f)) * self.K + y["y_port"].to_numpy(int)
         Xt = rows.iloc[true].reset_index(drop=True)
-        when = HGBR(max_iter=self.max_iter, learning_rate=0.1,
-                    loss="absolute_error",
-                    categorical_features=self._cat_mask(Xt.columns),
-                    early_stopping=True, validation_fraction=0.1,
-                    random_state=self.seed)
+        when = HGBR(
+            max_iter=self.max_iter,
+            learning_rate=0.1,
+            loss="absolute_error",
+            categorical_features=self._cat_mask(Xt.columns),
+            early_stopping=True,
+            validation_fraction=0.1,
+            random_state=self.seed,
+        )
         when.fit(Xt, np.log(np.maximum(y["y_hours"].to_numpy(), 1e-2)))
         return where, when
 
@@ -100,23 +109,31 @@ class FactorizedHGB:
         s = train.samples.reset_index(drop=True)
         f = self._x(train)
         self.prior = Prior(self.meta).fit(train)
-        tr, ca = next(GroupShuffleSplit(1, test_size=0.2, random_state=self.seed)
-                      .split(s, groups=s["ship_id"]))
-        where, when = self._fit_models(f.iloc[tr].reset_index(drop=True),
-                                       s.iloc[tr].reset_index(drop=True))
+        tr, ca = next(
+            GroupShuffleSplit(1, test_size=0.2, random_state=self.seed).split(
+                s, groups=s["ship_id"]
+            )
+        )
+        where, when = self._fit_models(
+            f.iloc[tr].reset_index(drop=True),
+            s.iloc[tr].reset_index(drop=True),
+        )
         Pk, mu = self._raw(where, when, f.iloc[ca].reset_index(drop=True))
         yk = s["y_port"].to_numpy(int)[ca]
         yb = time_bin(s["y_hours"].to_numpy()[ca])
-        res = np.log(np.maximum(s["y_hours"].to_numpy()[ca], 1e-2)) \
+        res = (
+            np.log(np.maximum(s["y_hours"].to_numpy()[ca], 1e-2))
             - mu[np.arange(len(ca)), yk]
-        sigma = max(np.mean(np.abs(res)), 0.05)        # Laplace MLE
+        )
+        sigma = max(np.mean(np.abs(res)), 0.05)  # Laplace MLE
         best = (np.inf, None)
         for T in (0.8, 1.0, 1.25, 1.5, 2.0, 2.5):
             for lam in (0.01, 0.03, 0.1, 0.2, 0.35):
                 for sm in (0.8, 1.0, 1.25):
                     P = self._combine(Pk, mu, T, sigma * sm, lam)
-                    nll = -np.log(np.maximum(P[np.arange(len(ca)), yk, yb],
-                                             P_MIN)).mean()
+                    nll = -np.log(
+                        np.maximum(P[np.arange(len(ca)), yk, yb], P_MIN)
+                    ).mean()
                     if nll < best[0]:
                         best = (nll, (T, sigma * sm, lam))
         self.T_, self.sigma_, self.lam_ = best[1]

@@ -62,7 +62,7 @@ def per_sample_nll(y_port, y_hours, P):
 
 
 def score(y_true, P):
-    """Mean joint NLL. ``y_true``: DataFrame with ``y_port`` and ``y_hours``."""
+    """Mean joint NLL; ``y_true`` has ``y_port`` and ``y_hours`` columns."""
     return float(per_sample_nll(y_true["y_port"], y_true["y_hours"], P).mean())
 
 
