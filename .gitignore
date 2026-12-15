@@ -14,3 +14,5 @@ _codabench/
 .agents/skills/using-benchopt
 .claude/skills/using-benchopt
 _ci_data/
+ais_data/
+ais_where_when_data.zip

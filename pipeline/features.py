@@ -180,6 +180,8 @@ def main():
     classes = pl.read_parquet(OUT / "classes.parquet")
     ships = pl.read_parquet(WORK / "ships.parquet")
     for split in ("train", "test"):
+        if not (WORK / f"trips_{split}.parquet").exists():
+            continue  # time capsule: test only
         trips = pl.read_parquet(WORK / f"trips_{split}.parquet")
         s = make_samples(trips, ships, split)
         (OUT / split).mkdir(parents=True, exist_ok=True)
@@ -236,7 +238,8 @@ def main():
             *(["region"] if split == "test" else []),
         ).write_parquet(WORK / f"keys_{split}.parquet")
         print(split, s.height, pts.height, flush=True)
-    name_classes(classes)
+    if not os.environ.get("AIS_CAPSULE"):
+        name_classes(classes)
 
 
 def norm_dest(e):

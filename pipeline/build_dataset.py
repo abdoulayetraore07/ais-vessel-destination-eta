@@ -42,6 +42,13 @@ SALT = os.environ["AIS_SALT"]
 TRAIN_END = datetime(2026, 11, 1)  # train trips arrive before this
 TEST_START = datetime(2026, 11, 2)  # test trips depart after this
 DATA_END = datetime(2026, 12, 12)  # last day of data (exclusive)
+# Time capsule: AIS_CAPSULE=<the OUT of the competition build> rebuilds only
+# a test set, from later data (AIS_TEST_START, AIS_DATA_END, ISO dates),
+# with the ports, exits and classes of the competition frozen.
+CAPSULE = os.environ.get("AIS_CAPSULE")
+if CAPSULE:
+    TEST_START = datetime.fromisoformat(os.environ["AIS_TEST_START"])
+    DATA_END = datetime.fromisoformat(os.environ["AIS_DATA_END"])
 MAX_H = 7 * 24
 HELDOUT_SHIP_FRAC = 0.15  # ships removed from train (region B)
 MIN_TRIPS_CLASS = 40  # rarer destinations -> OTHER
@@ -94,9 +101,13 @@ def main():
     t_train_end = epoch(TRAIN_END)
     st_comm = stops_all.filter(pl.col("mmsi").is_in(comm.implode()))
     st_tr = st_comm.filter(pl.col("t1") < t_train_end)
-    _, places, pmem = cluster_places(st_tr)
-    ex_tr = exits.filter(pl.col("t") < t_train_end)
-    gates = sector_gates(ex_tr)
+    if CAPSULE:
+        places = pl.read_parquet(Path(CAPSULE) / "places_raw.parquet")
+        pmem = pl.read_parquet(Path(CAPSULE) / "place_members.parquet")
+        gates = pl.read_parquet(Path(CAPSULE) / "gates_raw.parquet")
+    else:
+        _, places, pmem = cluster_places(st_tr)
+        gates = sector_gates(exits.filter(pl.col("t") < t_train_end))
     # assign every stop / exit (whole period) to the cluster of the nearest
     # training member, within the clustering radius
     stops_all = assign_members(stops_all, pmem, "place", 1.5)
@@ -157,6 +168,20 @@ def main():
     demo = train.filter(pl.col("imo").is_in(list(held)))
     train = train.filter(~pl.col("imo").is_in(list(held)))
     seen = set(train["imo"].unique().to_list())
+    if CAPSULE:  # seen = in the competition's training set
+        import hashlib
+
+        ids = set(
+            pl.read_parquet(Path(CAPSULE) / "train" / "samples.parquet")[
+                "ship_id"
+            ].to_list()
+        )
+        seen = {
+            i
+            for i in test["imo"].unique().to_list()
+            if hashlib.sha256(f"{SALT}ship{i}".encode()).hexdigest()[:10]
+            in ids
+        }
     test = test.with_columns(
         pl.when(pl.col("imo").is_in(list(seen)))
         .then(pl.lit("A"))
@@ -165,27 +190,42 @@ def main():
     )
 
     # ---- destination classes ------------------------------------------------
-    counts = train.group_by("dst").len()
-    keep = counts.filter(pl.col("len") >= MIN_TRIPS_CLASS)["dst"].to_list()
-    classes = build_class_table(places, gates, keep, st_comm, train)
-    cid = dict(zip(classes["loc"].to_list(), classes["class_id"].to_list()))
-    other = int(classes["class_id"].max()) + 1
-    classes = pl.concat(
-        [
-            classes,
-            pl.DataFrame(
-                {
-                    "class_id": [other],
-                    "loc": [-1],
-                    "kind": ["other"],
-                    "name": ["OTHER"],
-                    "lat": [None],
-                    "lon": [None],
-                    "n_train": [0],
-                },
-                schema=classes.schema,
-            ),
-        ]
+    if CAPSULE:
+        classes = pl.read_parquet(Path(CAPSULE) / "classes.parquet")
+        cid = {
+            lo: c
+            for lo, c in zip(classes["loc"].to_list(), classes["class_id"])
+            if lo >= 0
+        }
+        other = int(classes.filter(pl.col("kind") == "other")["class_id"][0])
+    else:
+        counts = train.group_by("dst").len()
+        keep = counts.filter(pl.col("len") >= MIN_TRIPS_CLASS)["dst"].to_list()
+        classes = build_class_table(places, gates, keep, st_comm, train)
+        cid = dict(
+            zip(classes["loc"].to_list(), classes["class_id"].to_list())
+        )
+        other = int(classes["class_id"].max()) + 1
+    classes = (
+        classes
+        if CAPSULE
+        else pl.concat(
+            [
+                classes,
+                pl.DataFrame(
+                    {
+                        "class_id": [other],
+                        "loc": [-1],
+                        "kind": ["other"],
+                        "name": ["OTHER"],
+                        "lat": [None],
+                        "lon": [None],
+                        "n_train": [0],
+                    },
+                    schema=classes.schema,
+                ),
+            ]
+        )
     )
 
     def lab(df):
@@ -197,7 +237,8 @@ def main():
         )
 
     train, test, demo = lab(train), lab(test), lab(demo)
-    demo.write_parquet(WORK / "trips_demo.parquet")
+    if not CAPSULE:
+        demo.write_parquet(WORK / "trips_demo.parquet")
 
     # ---- one cut per trip ---------------------------------------------------
     def cuts(df):
@@ -243,7 +284,8 @@ def main():
     classes.write_parquet(OUT / "classes.parquet")
     places.write_parquet(OUT / "places_raw.parquet")
     gates.write_parquet(OUT / "gates_raw.parquet")
-    train.write_parquet(WORK / "trips_train.parquet")
+    if not CAPSULE:
+        train.write_parquet(WORK / "trips_train.parquet")
     test.write_parquet(WORK / "trips_test.parquet")
 
 
