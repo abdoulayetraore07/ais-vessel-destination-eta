@@ -316,7 +316,7 @@ m_knn = WakeKNN(meta).fit(train)
 test_score = all_scores(public.samples, m_knn.predict(public), "x")["nll_x"]
 print(f"kNN-wake  CV random split {naive:.3f} | CV by ship {grouped:.3f} | "
       f"public test {test_score:.3f}   ({time.time() - t0:.0f} s)")
-print(f"Takeaway: the random split scores {grouped - naive:+.2f} nats better than the "
+print(f"Takeaway: the random split scores {grouped - naive:.2f} nats lower (better) than the "
       "ship-grouped one: with trips of the same ship on both sides, CV flatters the model. "
       "Grouping by ship is the honest CV. (The test months happen to be a little easier than "
       "the training months, so CV and test differ in level, not in ranking.)"
@@ -358,11 +358,12 @@ proba = cross_val_predict(HistGradientBoostingClassifier(max_iter=100), X, y, cv
                           method="predict_proba")[:, 1]
 auc = roc_auc_score(y, proba)
 print(f"train vs public test, ROC AUC = {auc:.3f} (0.5 = indistinguishable)")
-print("Takeaway: " + ("the sets are close; the shift that remains is the season "
-                      "(autumn weather and traffic), which is part of the task."
+print("Takeaway: " + (f"the sets are close (AUC {auc:.2f}): training and test come from "
+                      "different months, and the small shift that remains is part of a "
+                      "forecasting task."
                       if auc < 0.7 else
-                      "there is a clear shift between training and test: the season. "
-                      "Robustness to it is part of the task."))
+                      "there is a clear shift between training and test months; "
+                      "robustness to it is part of the task."))
 
 # %% [markdown]
 # ## 6. Baselines: the data can answer the question

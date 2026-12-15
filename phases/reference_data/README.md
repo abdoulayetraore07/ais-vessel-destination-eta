@@ -1,7 +1,6 @@
 # Reference data
 
-The hidden test labels: one `<test set>.csv` with a `target` column per test
-set whose labels submissions must not see (here, `private`). `benchopt
-prepare` writes them to `$BENCHOPT_DATA_HOME/reference`, and
-`tools/create_bundle.py` ships them here. Only the scoring program reads
-them.
+The hidden test labels: `private.parquet` (`sample_id`, `y_port`,
+`y_hours`, `region`: A for ships seen in training, B for new ships).
+`benchopt prepare` writes it to `$BENCHOPT_DATA_HOME/reference`, and
+`tools/create_bundle.py` ships it here. Only the scoring program reads it.
