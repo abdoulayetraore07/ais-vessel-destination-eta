@@ -93,6 +93,15 @@ class Dataset(BaseDataset):
             r["crew_class"] = crew_class(train.samples, private.samples,
                                          n_cls)
         r.to_parquet(ref / "private.parquet", index=False)
+        # Public labels too (they are public): the scoring program scores
+        # the average of the fold models' predictions on both test sets.
+        rp = (s.loc[pub, ["sample_id", "y_port", "y_hours", "region"]]
+              .set_index("sample_id").loc[public.samples["sample_id"]]
+              .reset_index())
+        if "crew_dest" in public.samples:
+            rp["crew_class"] = crew_class(train.samples, public.samples,
+                                          n_cls)
+        rp.to_parquet(ref / "public.parquet", index=False)
 
         meta = root / "meta"
         meta.mkdir(exist_ok=True)

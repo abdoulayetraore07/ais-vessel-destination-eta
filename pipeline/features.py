@@ -200,7 +200,13 @@ def main():
         ]
         lab_cols = ["sample_id", "y_port", "y_hours"]
         if split == "train":
-            s.select(public_cols + ["y_port", "y_hours"]).write_parquet(
+            # cv_day: day of the cut since the start of the training period,
+            # for the forward-chaining CV (training samples only)
+            s = s.with_columns(
+                ((pl.col("t_cut") - pl.col("t_cut").min()) // 86400)
+                .cast(pl.Int32).alias("cv_day"))
+            cols = public_cols + ["cv_day", "y_port", "y_hours"]
+            s.select(cols).write_parquet(
                 OUT / split / "samples.parquet"
             )
         else:

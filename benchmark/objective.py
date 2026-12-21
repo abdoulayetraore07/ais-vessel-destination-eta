@@ -29,6 +29,7 @@ from benchopt import BaseObjective
 from sklearn.model_selection import GroupKFold
 
 from benchmark_utils.baselines import crew_class
+from benchmark_utils.cv import ForwardChain
 from benchmark_utils.metric import NAME, all_scores, check_proba
 
 N_FOLDS = 3
@@ -50,9 +51,14 @@ class Objective(BaseObjective):
         self.train, self.public, self.private = train, public, private
         self.meta = meta
         self.n_classes = len(meta["classes"])
-        self.cv = GroupKFold(n_splits=N_FOLDS, shuffle=True,
-                             random_state=self.get_seed())
-        self.cv_metadata = {"groups": train.samples["ship_id"].to_numpy()}
+        if "cv_day" in train.samples:  # forward chaining, test-shaped
+            self.cv = ForwardChain(n_splits=N_FOLDS)
+            self.cv_metadata = {}
+        else:
+            self.cv = GroupKFold(n_splits=N_FOLDS, shuffle=True,
+                                 random_state=self.get_seed())
+            self.cv_metadata = {
+                "groups": train.samples["ship_id"].to_numpy()}
         seen = set(train.samples["ship_id"])
         self.public_seen = public.samples["ship_id"].isin(seen).to_numpy()
         self.y_pub = public.samples
@@ -65,7 +71,12 @@ class Objective(BaseObjective):
         return self.train.subset(tr), self.train.subset(va)
 
     def get_objective(self):
-        # The fold follows the repetition index.
+        # Repetitions 0..N_FOLDS-1: one CV fold each. Repetition N_FOLDS (the
+        # phase config runs N_FOLDS + 1): the whole training set, whose
+        # model alone predicts the test sets for the scoring program.
+        if self.get_current("repetition") >= N_FOLDS:
+            self.val = None
+            return dict(train=self.train, meta=self.meta)
         train, self.val = self.get_split(self.train.samples)
         return dict(train=train, meta=self.meta)
 
@@ -74,19 +85,22 @@ class Objective(BaseObjective):
         return check_proba(P, len(data), self.n_classes)
 
     def evaluate_result(self, model):
-        y_val = self.val.samples
         y_pub = self.y_pub
         P_pub = self._predict(model, self.public)
-        w_val = (y_val["elapsed_h"] + y_val["y_hours"]).to_numpy()
-        res = {
-            **all_scores(y_val, self._predict(model, self.val), "cv", w_val),
-            **all_scores(y_pub, P_pub, "public"),
-        }
+        res = {"full_fit": float(self.val is None),
+               **all_scores(y_pub, P_pub, "public")}
+        if self.val is not None:
+            y_val = self.val.samples
+            w_val = (y_val["elapsed_h"] + y_val["y_hours"]).to_numpy()
+            res.update(all_scores(y_val, self._predict(model, self.val),
+                                  "cv", w_val))
         for region, m in (("A", self.public_seen), ("B", ~self.public_seen)):
             if m.any():
                 res[f"{NAME}_public_{region}"] = all_scores(
                     y_pub[m], P_pub[m], "x")[f"{NAME}_x"]
-        # Scored by the scoring program against the hidden labels.
+        # The scoring program scores the test-set predictions of the
+        # whole-training-set model (or, without it, the fold average).
+        res["public_pred"] = P_pub.astype(np.float32)
         res["private_pred"] = self._predict(
             model, self.private).astype(np.float32)
         return res

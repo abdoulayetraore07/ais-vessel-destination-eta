@@ -30,6 +30,7 @@ def main():
                for a in np.linspace(0, 2 * np.pi, N_DEST, endpoint=False)]
     ships = [f"ship{i}" for i in range(60)]
     train = _simulate(400, rng, ships, centers)
+    train.samples["cv_day"] = np.sort(rng.integers(0, 150, 400))
     public = _simulate(100, rng, ships + ["new1", "new2"], centers)
     private = _simulate(100, rng, ships + ["new3", "new4"], centers)
     save_split(train, root / "train")
@@ -44,6 +45,10 @@ def main():
     save_split(private.drop_targets(), root / "private")
     ref.mkdir(parents=True, exist_ok=True)
     labels.to_parquet(ref / "private.parquet", index=False)
+    lp = public.samples[["sample_id", "y_port", "y_hours"]].copy()
+    lp["region"] = np.where(public.samples["ship_id"].isin(seen), "A", "B")
+    lp["crew_class"] = crew_class(train.samples, public.samples, N_DEST)
+    lp.to_parquet(ref / "public.parquet", index=False)
     import pandas as pd
     meta = root / "meta"
     meta.mkdir(exist_ok=True)

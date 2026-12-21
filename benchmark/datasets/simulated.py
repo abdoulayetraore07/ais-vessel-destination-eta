@@ -72,6 +72,12 @@ class Dataset(BaseDataset):
         ships = [f"ship{i}" for i in range(max(self.n_samples // 4, 12))]
         n_test = self.n_samples // 4
         train = _simulate(self.n_samples, rng, ships, centers)
+        # day of the cut since the start of the training period (train
+        # only): it turns on the forward-chaining CV, whose first fold
+        # trains on 2/5 of the period, too few for the tiny test config
+        if self.n_samples >= 400:
+            train.samples["cv_day"] = np.sort(
+                rng.integers(0, 150, len(train.samples)))
         public = _simulate(n_test, rng, ships + ["new1", "new2"], centers)
         private = _simulate(n_test, rng, ships, centers).drop_targets()
         classes = pd.DataFrame({
