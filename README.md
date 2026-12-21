@@ -17,24 +17,31 @@ alt="A ship in mid-trip and the model's bets on its next stop"></p>
 
 - **Data**: six months (June to December 2026) of AIS messages of the
   [Danish Maritime Authority](http://aisdata.ais.dk/), 3.9 billion
-  messages turned into 41,550 trips of 6,676 ships, with the destination
+  messages turned into 41,467 trips of 6,638 ships, with the destination
   and ETA their crews typed. *Contains data
   from the Danish Maritime Authority, used in accordance with the conditions
   for the use of Danish public data.*
 - **Split**: trained on June-October, tested on November-December (the
-  future), with 15 % of the ships never seen in training; one trip per
-  ship in the test sets (no chaining of a ship's trips); public and
-  private test sets split by ship.
+  future), with 15 % of the ships never seen in training. The test sets
+  are calendar snapshots (the ships at sea at random instants), one sample
+  per ship; public and private split by ship. The official ranking is a
+  time capsule: the frozen submissions re-run on trips sailed after the
+  close, since past trips are public and can be looked up.
 - **The question**: fuse the track with what the crew typed. When should a
   model believe the humans, and when overrule them?
 - **Baselines**: `Dummy` (prior), `Crew-only` (believe the crew),
   `kNN-wake` (past ships that sailed here), `GRU-joint` (a recurrent
   network on the track), `HGB-factorized` (the sample submission: gradient
   boosting on track + crew, calibrated), `Ensemble` (a weighted pool).
-  Public NLL: 5.30, 3.96, 3.37, 3.09, 2.39, 2.38.
-- **Design experiments**: a leak found and fixed, two inputs tested and
-  rejected (traffic around the ship, forecast weather), all in
-  [`analysis/experiments/`](analysis/experiments/).
+  Public NLL: 5.43, 4.01, 3.48, 3.29, 2.66, 2.64. Secondary scores: when
+  is the crew wrong (`brier_crew`), and the expected arrivals per port of
+  each snapshot (`port_mse`).
+- **Design experiments**: three leaks found and fixed (chaining a ship's
+  trips, the horizon given away by the cut rule, a clock in the inputs),
+  the look-up attack measured, three inputs tested and rejected (traffic
+  around the ship, forecast weather, age of the crew's edits), all in
+  [`analysis/experiments/`](analysis/experiments/) and
+  [`docs/red_team.md`](docs/red_team.md).
 - **Viewer**: [`viz/viewer.html`](viz/viewer.html), replay 40 trips and the
   model's bets live (one self-contained file, open it in a browser).
 

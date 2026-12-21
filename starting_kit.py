@@ -96,7 +96,9 @@ print(f"Raw data: {d['n_days']} days, {d['first_day']} to {d['last_day']}, "
       f"{d['raw_zip_gb']:.0f} GB of zip files.")
 print(f"After the pipeline: {ORG['dataset']['n_trips_before_cap']} trips, "
       f"{ORG['dataset']['n_trips_after_cap']} after capping ferries "
-      "(2 trips per ship and week; a single trip per ship in the test sets).")
+      "(2 trips per ship and week) and keeping one calendar snapshot per "
+      f"ship in the test sets; {len(train) + len(public) + len(private)} "
+      "keep at least one position before the cut.")
 units
 
 # %% [markdown]
@@ -205,7 +207,7 @@ frac_tr = s.elapsed_h / (s.elapsed_h + s.y_hours)
 eta_ok = np.isfinite(s.crew_eta_h) & (s.crew_eta_h > 0)
 eta_err = np.log(s.crew_eta_h[eta_ok] / s.y_hours[eta_ok])
 fig, axs = plt.subplots(1, 2, figsize=(11, 3.3))
-g = pd.DataFrame({"b": pd.cut(frac_tr, np.linspace(0.1, 0.9, 5)), "right": right,
+g = pd.DataFrame({"b": pd.cut(frac_tr, np.linspace(0, 1, 5)), "right": right,
                   "known": n_seen > 0}).groupby("b", observed=True).mean()
 mid = [b.mid for b in g.index]
 axs[0].plot(mid, g.right, "o-", color=BLUE, lw=2, label="the string points to the true stop")
@@ -246,10 +248,17 @@ print(f"Takeaway: the top 5 destinations cover {cum.iloc[4]:.0%} of the trips: "
 # %% [markdown]
 # ## 3. The task and the data format
 #
-# Each set is an `AISData` with three tables sharing `sample_id`:
+# Each set is an `AISData` with two tables sharing `sample_id`:
 # `samples` (one row per trip, the targets `y_port` and `y_hours` in
-# train), `points` (the track up to the cut) and `congestion` (how many
-# ships are stopped at each port at the cut).
+# train) and `points` (the track up to the cut).
+#
+# **Where a trip is cut.** The test sets are **calendar snapshots**: at
+# random instants (about one every 4 hours over the test weeks), every
+# ship at sea is a candidate, and each ship keeps one of its snapshots at
+# random. This is what an operator sees when looking at the sea: long trips
+# are met more often than short ones, and many ships share each instant.
+# Training trips are cut once, uniformly over the trip; a model may weigh
+# them by duration to look like the test (the CV score does).
 
 # %%
 print(train.samples.head(3).T)
@@ -367,8 +376,8 @@ print(f"Takeaway: the random split scores {grouped - naive:.2f} nats lower (bett
 
 # %% [markdown]
 # **No look-ahead in the inputs.** Every input is known at the cut: the
-# track stops at the cut, the congestion only counts ships that had been
-# stopped for 45 minutes at the cut, and the origin is the departure. The
+# track stops at the cut, the crew fields are the last ones broadcast before
+# it, and the origin is the departure. The
 # organizer checks (on the full, non-anonymized data) are below.
 
 # %%
@@ -384,17 +393,59 @@ print("Takeaway: no trip is shared, the test period starts after the training on
       "and no input looks past the cut.")
 
 # %% [markdown]
-# **Two leaks we found and closed.** (1) In a first build, a ship could have
-# several trips in a test set: the origin of its next trip told where the
-# previous one ended. 63 % of the test trips were exposed, and exploiting it
-# gained 0.25 nats. Each ship now has **a single trip per test set**, and a
-# trip is **cut only once** (a later cut would show the future of an earlier
-# one). (2) The crew fields are taken **as last broadcast before the cut**;
-# the ETA is given in hours from the cut and digits are removed from the
-# destination, so that neither can date the trip. The experiments are in
-# `analysis/experiments/`, with two inputs we tested and did **not** ship
-# because they did not measurably help: the traffic around the ship, and
-# forecast weather (ECMWF open data).
+# **Leaks we found and closed.** Every one was measured before being fixed
+# (scripts and numbers in `analysis/experiments/`, `audit_v3.json`).
+#
+# 1. *Chaining a ship's trips.* In a first build, a ship could have several
+#    test trips: the origin of its next trip told where the previous one
+#    ended (63 % of the test trips exposed, 0.25 nats gained by exploiting
+#    it). Each ship now has **one sample per test set**.
+# 2. *The cut gave the horizon away.* Cutting trips between 10 % and 90 % of
+#    their duration bounds the time left to [elapsed / 9, 9 x elapsed], a
+#    bound that does not exist at sea. Masking the bins outside it gained
+#    0.03 (HGB) to 0.21 nats (crew). Calendar snapshots remove it: the cell
+#    below shows that the bound no longer holds.
+# 3. *A clock in the inputs.* A former input, the number of ships stopped at
+#    each port at the cut, dated a sample to about 3 hours: dropped.
+# 4. *The crew fields* are taken as last broadcast before the cut; the ETA
+#    is given in hours from the cut and digits are removed from the
+#    destination, so that neither can date the trip.
+#
+# Inputs we tested and did **not** ship, because they did not measurably
+# help: the traffic around the ship, forecast weather (ECMWF), the age of
+# the crew's last edit.
+
+# %%
+e, yh = public.samples.elapsed_h, public.samples.y_hours
+outside = ((yh < e / 9) | (yh > 9 * e)).mean()
+au = ORG["audit"]["horizon_bound_10_90"]
+print(f"public trips whose time left is outside [elapsed/9, 9 x elapsed]: {outside:.0%} "
+      f"(0 % by construction with the old 10-90 % cut)")
+print(f"Takeaway: the horizon bound is gone; the old trick (gain {-au['v2_nll_gain_hgb']:.2f} "
+      f"nats for HGB in v2) now costs {au['v3_nll_cost_of_the_same_mask_hgb']:.2f} nats.")
+
+# %% [markdown]
+# **The one attack a data split cannot stop: looking the answer up.** The
+# test weeks are public AIS data. We tried: the last input point of 300 test
+# samples, looked up in the public archive, finds the ship without ambiguity
+# in almost every case (cell below), and its future track gives the answer.
+# Rounding positions only raises the bar (with a 1 km grid a single point is
+# ambiguous, a few points are not), and it would damage the data. So the
+# **official final ranking is the time capsule** (`docs/time_capsule.md`,
+# competition terms): after the competition closes, the frozen submissions
+# are re-run on trips sailed **after** it closed, which no archive held when
+# the code was submitted. Submissions that carry answer tables are
+# disqualified; the organizers read the code of the top entries. The live
+# leaderboard is a practice ranking.
+
+# %%
+ra = ORG["audit"]["reidentification"]
+u, n = ra["v3_unique_and_correct"]
+uc, _ = ra["v3_positions_rounded_1km_unique_and_correct"]
+print(f"test samples identified from their last point: {u}/{n} ({u / n:.0%}); "
+      f"with positions rounded to 1 km: {uc}/{n}")
+print("Takeaway: public data cannot hide the answer of a past trip; the ranking that counts "
+      "is scored on trips that did not exist yet.")
 
 # %% [markdown]
 # **Adversarial validation.** Can a classifier tell training trips from
@@ -442,7 +493,8 @@ print("Takeaway: " + (f"the sets are close (AUC {auc:.2f}): training and test co
 # %%
 res = pd.DataFrame(ORG["baselines"]).T
 cols = ["nll_cv", "nll_public", "nll_private", "where_public", "when_public",
-        "nll_public_A", "nll_public_B", "top1_public", "train_time"]
+        "nll_public_A", "nll_public_B", "top1_public", "brier_crew_public",
+        "port_mse_private", "train_time"]
 res[cols].round(3)
 
 # %%
@@ -517,7 +569,7 @@ where_i = -np.log(np.maximum(P_pub.sum(2)[np.arange(len(yk)), yk], P_MIN))
 where_d = -np.log(np.maximum(prior.predict(public).sum(2)[np.arange(len(yk)), yk], P_MIN))
 Pc_pub = P_crew.sum(2) / P_crew.sum((1, 2))[:, None]
 where_c = -np.log(np.maximum(Pc_pub[np.arange(len(yk)), yk], P_MIN))
-bins = pd.cut(frac, np.linspace(0.1, 0.9, 5))
+bins = pd.cut(frac, np.linspace(0, 1, 5))
 g = pd.DataFrame({"bin": bins, "HGB": where_i, "Dummy": where_d, "Crew": where_c}
                  ).groupby("bin", observed=True).mean()
 fig, ax = plt.subplots(figsize=(7, 3))
@@ -613,6 +665,44 @@ print(f"Takeaway: mean gap to the diagonal {gap:.3f}: " + (
     if gap < 0.05 else "the calibration can still be improved, and the NLL rewards it."))
 
 # %% [markdown]
+# **Does the model know when the crew is wrong?** A planner does not only
+# need the destination: it needs to know *when not to trust* what the ship
+# says. For every trip with a known crew string, the model's probability
+# that the ship does **not** go where the string points is scored against
+# what happened (Brier score, on the leaderboard as `brier_crew`).
+
+# %%
+from benchmark_utils.baselines import crew_class  # noqa: E402
+from benchmark_utils.metric import crew_brier  # noqa: E402
+
+yc = public.samples.assign(crew_class=crew_class(train.samples, public.samples, K))
+known = yc.crew_class >= 0
+wrong = (yc.crew_class != yc.y_port)[known].mean()
+b_crew, b_hgb = crew_brier(yc, P_crew), crew_brier(yc, P_pub)
+print(f"trips with a known crew string: {known.mean():.0%}; the string is wrong for {wrong:.0%} of them")
+print(f"Brier (lower is better): believe the crew {b_crew:.3f} | HGB {b_hgb:.3f} | "
+      f"constant {wrong * (1 - wrong):.3f}")
+print("Takeaway: " + ("reading the track, the model spots a wrong crew string far better than "
+                      "the crew-only baseline: overruling the humans is learnable, and measured."
+                      if b_hgb < b_crew else "the crew-only baseline knows its own errors best."))
+
+# %% [markdown]
+# **The port planner's view.** Calendar snapshots make a second, collective
+# question possible: at each snapshot, how many of the ships at sea will
+# reach each destination within 24 h? The expected count is the sum of the
+# ships' probabilities; the private leaderboard reports its mean squared
+# error (`port_mse`). A model can be sharp ship by ship and still biased in
+# aggregate.
+
+# %%
+pm = res["port_mse_private"].sort_values()
+print(pm.round(4).to_string())
+print(f"Takeaway: the ranking by port counts ({', '.join(pm.index[:3])} first) "
+      + ("matches" if list(pm.index) == list(res.nll_private.sort_values().index) else
+         "does not fully match")
+      + " the ranking by NLL: the collective forecast is a question of its own.")
+
+# %% [markdown]
 # **New ships.** The leaderboard reports the trips of ships never seen in
 # training apart (`NLL new ships`). Raw scores of the two groups are not
 # comparable (they do not sail the same trips: new ships are more often in
@@ -644,9 +734,10 @@ print(f"Takeaway: every model keeps most of its gain on new ships ({gain['new / 
 #    names, typos, "A>B" routes: the sample only matches exact strings),
 #    learn when to distrust it (a stale ETA, "FOR ORDERS", a string that
 #    contradicts the course), use the whole track (the sample uses its last
-#    point and 2 hours of speed), the congestion of the destination, the
-#    ship's history (`ship_id`), sea routes (a ship in the Great Belt heading
-#    north cannot reach the Baltic without turning)... and keep it calibrated.
+#    point and 2 hours of speed), the ship's history (`ship_id`), sea
+#    routes (a ship in the Great Belt heading north cannot reach the Baltic
+#    without turning), weigh training trips by duration to look like the
+#    calendar snapshots of the test... and keep it calibrated.
 # 3. Check it locally, with the very code of the server:
 #
 # ```bash

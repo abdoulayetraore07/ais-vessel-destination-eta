@@ -1,11 +1,13 @@
 """The data a submission receives, and helpers to turn it into arrays.
 
-A split (train, a CV fold, a test set) is an :class:`AISData` with three
+A split (train, a CV fold, a test set) is an :class:`AISData` with two
 tables sharing the ``sample_id`` key, one sample per truncated trip:
 
-- ``samples``: one row per trip, cut at a random time between 20% and 80%
-  of its duration. Columns: ``sample_id``, ``ship_id`` (anonymous, stable
-  across splits), ``ship_type``, ``length``, ``width`` (m), ``draught_dep``
+- ``samples``: one row per trip and cut time. Train trips are cut once,
+  uniformly over the trip; test trips are cut at calendar snapshots (random
+  instants at which the ship is at sea, one per ship). Columns:
+  ``sample_id``, ``ship_id`` (anonymous, stable across splits),
+  ``ship_type``, ``length``, ``width`` (m), ``draught_dep``
   (m, at departure when known), ``src_class`` (where the trip started: a
   port or an entry of the covered area, same ids as the destinations),
   ``elapsed_h`` (hours since departure), ``hour`` and ``weekday`` at the
@@ -14,12 +16,10 @@ tables sharing the ``sample_id`` key, one sample per truncated trip:
   over the last 6 h and every 30 min before (at most 96 points). Columns:
   ``sample_id``, ``dt_h`` (hours before the cut, <= 0), ``lat``, ``lon``,
   ``sog`` (knots), ``cog``, ``heading`` (degrees), ``nav`` (status code).
-- ``congestion``: at the cut time, how many vessels of any kind were
-  stopped at each port and anchorage (``place_<id>`` columns).
 
 ``meta`` (given to ``get_model``) holds ``classes`` (destination table:
 ``class_id``, ``kind`` in port / exit / other, ``name``, ``lat``, ``lon``),
-``places`` (the ports and anchorages of the congestion columns) and
+``places`` (the ports and anchorages found in the data) and
 ``time_edges``.
 """
 
@@ -39,7 +39,6 @@ SHIP_TYPES = ["Cargo", "Tanker", "Passenger", "Other"]
 class AISData:
     samples: pd.DataFrame
     points: pd.DataFrame
-    congestion: pd.DataFrame
 
     def __len__(self):
         return len(self.samples)
@@ -49,13 +48,11 @@ class AISData:
         s = self.samples.iloc[idx].reset_index(drop=True)
         keep = set(s["sample_id"])
         p = self.points[self.points["sample_id"].isin(keep)]
-        c = self.congestion.set_index("sample_id").loc[s["sample_id"]]
-        return AISData(s, p.reset_index(drop=True), c.reset_index())
+        return AISData(s, p.reset_index(drop=True))
 
     def drop_targets(self):
         cols = [c for c in ("y_port", "y_hours") if c in self.samples]
-        return AISData(self.samples.drop(columns=cols), self.points,
-                       self.congestion)
+        return AISData(self.samples.drop(columns=cols), self.points)
 
     # ---- helpers -----------------------------------------------------------
     def last_point(self):
@@ -130,11 +127,13 @@ def tabular_features(data, classes):
     return pd.concat([f, pd.DataFrame(extra, index=f.index)], axis=1)
 
 
-SPLIT_TABLES = ("samples", "points", "congestion")
+# v2 also had a ``congestion`` table (ships stopped at each place at the
+# cut): it dated a sample to about 3 h (a clock), so v3 drops it.
+SPLIT_TABLES = ("samples", "points")
 
 
 def load_split(path):
-    """Read one split directory (``samples/points/congestion.parquet``)."""
+    """Read one split directory (``samples/points.parquet``)."""
     from pathlib import Path
     path = Path(path)
     return AISData(*(pd.read_parquet(path / f"{t}.parquet")
@@ -151,7 +150,7 @@ def save_split(data, path):
 
 
 def load_meta(path):
-    """Destination classes, congestion places and time grid."""
+    """Destination classes, places and time grid."""
     from pathlib import Path
     from .metric import TIME_EDGES
     path = Path(path)

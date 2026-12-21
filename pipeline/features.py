@@ -3,7 +3,7 @@
 Inputs (WORK): trips_train.parquet, trips_test.parquet, pos_comm/b*.parquet,
 stops_all.parquet, ships.parquet; (OUT): classes.parquet.
 Outputs (OUT): {train,test}/samples.parquet, {train,test}/points.parquet,
-{train,test}/congestion.parquet, private/labels.parquet,
+private/labels.parquet,
 reference/crew.parquet.
 """
 
@@ -110,34 +110,6 @@ def points_for(samples):
     return pl.concat(out).sort("sample_id", "dt_h")
 
 
-def congestion(samples, classes):
-    """Ships of any kind stopped at each berth / anchorage at the cut time."""
-    stops = pl.read_parquet(WORK / "stops_all.parquet")
-    places = pl.read_parquet(OUT / "places_raw.parquet")
-    from voyages import assign_members
-
-    pmem = pl.read_parquet(OUT / "place_members.parquet")
-    stops = assign_members(stops, pmem, "place", 1.5).filter(
-        pl.col("place") >= 0
-    )
-    tc = samples["t_cut"].to_numpy()
-    cols = {"sample_id": samples["sample_id"]}
-    for r in places.sort("place").iter_rows(named=True):
-        s = stops.filter(pl.col("place") == r["place"])
-        # a stop is known at tc only once it has lasted STOP_MIN: count the
-        # ships stopped for at least that long and still there at tc (no
-        # look-ahead: whether a short stop will last is not known yet)
-        t0 = np.sort(s["t0"].to_numpy() + STOP_MIN_S)
-        t1 = np.sort(s["t1"].to_numpy())
-        n = np.maximum(
-            np.searchsorted(t0, tc, side="right")
-            - np.searchsorted(t1, tc, side="left"),
-            0,
-        )
-        cols[f"place_{r['place']}"] = n.astype(np.int16)
-    return pl.DataFrame(cols)
-
-
 def crew_reference(samples):
     st = (
         pl.scan_parquet(str(COMPACT / "static" / "*.parquet"))
@@ -209,7 +181,6 @@ def main():
         pts = points_for(s)
         npts = pts.group_by("sample_id").len().rename({"len": "n_points"})
         s = s.join(npts, on="sample_id", how="inner")
-        cong = congestion(s, classes)
         crew = crew_reference(s)
         s = s.join(crew_inputs(crew), on="sample_id", how="left")
         public_cols = [
@@ -237,13 +208,15 @@ def main():
                 OUT / split / "samples.parquet"
             )
             (OUT / "private").mkdir(exist_ok=True)
-            s.select(lab_cols + ["region"]).write_parquet(
+            # snap: the calendar snapshot of the sample (organizer only:
+            # it groups the test ships seen at the same instant)
+            s.select(
+                *lab_cols, "region",
+                pl.col("t_cut").rank("dense").cast(pl.Int32).alias("snap"),
+            ).write_parquet(
                 OUT / "private" / "labels.parquet"
             )
         pts.write_parquet(OUT / split / "points.parquet", compression="zstd")
-        cong.write_parquet(
-            OUT / split / "congestion.parquet", compression="zstd"
-        )
         (OUT / "reference").mkdir(exist_ok=True)
         crew.write_parquet(
             OUT / "reference" / f"crew_{split}.parquet"

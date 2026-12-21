@@ -62,6 +62,9 @@ def leakage():
         "max test trips per ship (chaining check)": int(
             kte.groupby("imo").size().max()
         ),
+        "calendar snapshots in the test sets": int(
+            kte.t_cut.nunique()
+        ),
     }
 
 
@@ -103,6 +106,8 @@ def main():
             (SRC / "crew_reference_scores.json").read_text()
         ),
         baselines=baselines(),
+        audit=json.loads((Path(__file__).resolve().parent / "experiments"
+                          / "audit_v3.json").read_text()),
     )
     OUT.write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1)[:3000])

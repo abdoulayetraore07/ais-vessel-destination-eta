@@ -119,3 +119,11 @@ class CrewEncoder:
             P[te], n[te] = self._encode(self._table(keys[tr], y[tr]),
                                         keys[te])
         return P, n
+
+
+def crew_class(train_samples, samples, n_classes):
+    """The destination class each crew string points to: the most frequent
+    next stop of that string in training (-1 for a string never seen).
+    Used by the ``brier_crew`` score."""
+    P, n = CrewEncoder(n_classes).fit(train_samples).transform(samples)
+    return np.where(n > 0, P.argmax(axis=1), -1)

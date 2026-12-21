@@ -68,7 +68,6 @@ def main():
     pts = F.points_for(s)
     npts = pts.group_by("sample_id").len().rename({"len": "n_points"})
     s = s.join(npts, on="sample_id", how="inner")
-    cong = F.congestion(s, None)
     s = s.join(F.crew_inputs(F.crew_reference(s)), on="sample_id", how="left")
     cols = [
         "sample_id",
@@ -85,9 +84,7 @@ def main():
         "crew_dest",
         "crew_eta_h",
     ]
-    data = AISData(
-        s.select(cols).to_pandas(), pts.to_pandas(), cong.to_pandas()
-    )
+    data = AISData(s.select(cols).to_pandas(), pts.to_pandas())
 
     from solvers.hgb_factorized import FactorizedHGB  # noqa: E402
 

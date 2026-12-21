@@ -40,6 +40,7 @@ import pandas as pd
 from benchopt import BaseDataset
 from benchopt.config import get_data_path
 
+from benchmark_utils.baselines import crew_class
 from benchmark_utils.data import load_meta, load_split, save_split
 
 SALT = "ais-public-private-2026"
@@ -83,9 +84,15 @@ class Dataset(BaseDataset):
         private = test.subset((~pub).nonzero()[0])
         save_split(public, root / "public")
         save_split(private, root / "private")
-        (s.loc[~pub, ["sample_id", "y_port", "y_hours", "region"]]
-         .set_index("sample_id").loc[private.samples["sample_id"]]
-         .reset_index().to_parquet(ref / "private.parquet", index=False))
+        cols = ["sample_id", "y_port", "y_hours", "region"]
+        cols += [c for c in ("snap",) if c in s]
+        r = (s.loc[~pub, cols].set_index("sample_id")
+             .loc[private.samples["sample_id"]].reset_index())
+        if "crew_dest" in private.samples:
+            n_cls = len(pd.read_parquet(src / "classes.parquet"))
+            r["crew_class"] = crew_class(train.samples, private.samples,
+                                         n_cls)
+        r.to_parquet(ref / "private.parquet", index=False)
 
         meta = root / "meta"
         meta.mkdir(exist_ok=True)

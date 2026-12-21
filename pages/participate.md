@@ -10,9 +10,10 @@ the full argument, with the data analysis behind each choice, and the
 
 Every commercial ship in Danish waters broadcasts its position, speed and
 course every few seconds (AIS), and a destination and an ETA typed by its
-crew. We cut 41,550 trips of 6,676 cargo ships, tankers and passenger ships
-at a random moment, between 10 % and 90 % of their duration. From the track
-observed so far **and what the crew says**, predict jointly:
+crew. We took 41,467 trips of 6,638 cargo ships, tankers and passenger
+ships and stopped the clock in the middle of each: the test sets are
+**calendar snapshots** of the sea, the ships at sea at random instants. From
+the track observed so far **and what the crew says**, predict jointly:
 
 - **where** the ship will stop next: one of 69 ports, one of
   12 exits of the covered area (the ship leaves the area, going on
@@ -46,25 +47,41 @@ Why not top-1 accuracy plus an ETA error? Because they reward a confident
 single guess, which is exactly what is not useful when a ship can still go
 two ways (starting kit, section 4).
 
+Two secondary scores, derived from the same table, are shown but do not
+rank: `brier_crew`, how well your probabilities tell when the crew's typed
+destination is wrong (Brier score of P(not where the string points)), and,
+on the private set, `port_mse`, the error of the expected number of
+arrivals at each destination within 24 h, summed over the ships of each
+calendar snapshot (the port planner's view).
+
 ## The split
 
-- **Training set**: trips that arrived before 1 November 2026 (38,240
-  trips).
-- **Test sets**: trips that departed from 2 November to 4 December 2026
-  (3,310 trips, **one per ship**), later than all the training data: you
-  forecast the future, as in real use. One trip per ship, because the start
-  of a ship's next trip would tell where its previous one ended. They are split at random **by ship** into a
-  **public** set (live leaderboard) and a **private** set (final ranking).
+- **Training set**: trips that arrived before 1 November 2026 (38,264
+  trips), each cut once, uniformly over the trip.
+- **Test sets**: calendar snapshots of trips that departed from 2 November
+  to 4 December 2026 (3,203 samples, **one per ship**), later than all the
+  training data: you forecast the future, as in real use. One sample per
+  ship, because the start of a ship's next trip would tell where its
+  previous one ended. They are split at random **by ship** into a
+  **public** set (live leaderboard) and a **private** set.
 - **New ships**: 15 % of the ships are absent from the training set
-  on purpose. About 33 % of the test trips are by ships your model has
+  on purpose. About 33 % of the test samples are by ships your model has
   never seen; the leaderboard reports them apart (`NLL new ships`).
 - Dates are removed: you get hours since departure, hour of day and day of
   week. Ships get an anonymous `ship_id`, stable across all sets.
 
 Your code is trained on the platform with **3-fold cross-validation grouped
 by ship** on the training set (`NLL (CV)`: always on ships the fold model
-never saw). Each fold model predicts the test sets, and the scores are
-averaged over the folds.
+never saw, each trip weighted by its duration like a snapshot). Each fold
+model predicts the test sets, and the scores are averaged over the folds.
+
+**Final ranking: the time capsule.** The test weeks are public AIS data,
+so a past trip can be looked up (we measured it: the last point of a test
+sample identifies the ship in almost every case). The live leaderboard is
+therefore a practice ranking. After the close, the organizers re-run the
+frozen submissions on trips sailed **after** the competition closed, with
+the same ports, classes and pipeline; that ranking is the official one
+(`docs/time_capsule.md`).
 
 ## What you submit
 
@@ -81,14 +98,14 @@ class Solver(CompetSolver):
 
     def get_model(self, meta):
         # meta["classes"]: the K destinations (id, kind, name, lat, lon)
-        # meta["places"]: ports and anchorages of the congestion columns
+        # meta["places"]: ports and anchorages found in the data
         # meta["time_edges"]: the 13 time bins (hours)
         ...
 
     def fit(self, model, train):
         # optional, default model.fit(train). `train` is an AISData:
         # train.samples (one row per trip, targets y_port and y_hours),
-        # train.points (the observed track), train.congestion
+        # train.points (the observed track)
         ...
 ```
 
@@ -118,17 +135,18 @@ Select your models on the CV score rather than on the public one.
 
 | Model | NLL (CV) | NLL (public) | new ships (public) | top-1 |
 |---|---|---|---|---|
-| `Dummy` (reads nothing) | 5.63 | 5.30 | 5.16 | 18% |
-| `Crew-only` (believes the crew) | 3.93 | 3.96 | 4.03 | 50% |
-| `kNN-wake` (track) | 3.81 | 3.37 | 3.22 | 53% |
-| `GRU-joint` (track) | 3.46 | 3.09 | 2.93 | 60% |
-| `HGB-factorized` (track + crew, sample submission) | 2.61 | 2.39 | 2.38 | 74% |
-| `Ensemble` (track + crew) | 2.56 | 2.38 | 2.35 | 74% |
+| `Dummy` (reads nothing) | 5.66 | 5.43 | 5.32 | 21% |
+| `Crew-only` (believes the crew) | 4.09 | 4.01 | 3.95 | 53% |
+| `kNN-wake` (track) | 3.87 | 3.48 | 3.39 | 50% |
+| `GRU-joint` (track) | 3.82 | 3.29 | 3.20 | 54% |
+| `HGB-factorized` (track + crew, sample submission) | 2.95 | 2.66 | 2.61 | 69% |
+| `Ensemble` (track + crew) | 2.93 | 2.64 | 2.59 | 70% |
 
 The track alone beats believing the crew, and reading both beats either by
-far: the sample submission gains 0.70 nats over the best track-only model
-and 1.57 over the crew. The ensemble is not significantly better than the
-sample (a gap of 0.02, under the ship-level noise): there is room for a
-better idea, not just a bigger pool. Two inputs we tested did not help and
-are not shipped: the traffic around the ship and forecast weather
-(`analysis/experiments/`).
+far: the sample submission gains 0.63 nats over the best track-only model
+and 1.35 over the crew. The ensemble is not significantly better than the
+sample (a gap of 0.02, under the ship-level noise), and the sample is
+better at telling when the crew is wrong (`brier_crew` 0.126 against 0.134):
+there is room for a better idea, not just a bigger pool. Inputs we tested
+did not help and are not shipped: the traffic around the ship, forecast
+weather, the age of the crew's last edit (`analysis/experiments/`).
