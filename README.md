@@ -40,6 +40,9 @@ alt="A ship in mid-trip and the model's bets on its next stop"></p>
 
 Start with the **[starting kit](starting_kit.ipynb)**.
 
+Team members: read the **[team guide (French)](docs/GUIDE_EQUIPE.md)**
+first: the design choices, scores, how to run and what is left to do.
+
 <!-- BEGIN DataCamp course section. Delete up to END for a general release. -->
 ## DataCamp course: instructions and grading
 

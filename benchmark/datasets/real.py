@@ -5,7 +5,8 @@ Participants:
     benchopt prepare benchmark -d Real
 
 downloads the prepared data (train, public test with labels, private test
-without labels; about 30 MB) from ``DATA_URL``.
+without labels; about 25 MB) from ``data_release/`` of the repository
+clone, or else from ``DATA_URL``.
 
 Organizers (``AIS_SOURCE`` set):
 
@@ -103,6 +104,14 @@ class Dataset(BaseDataset):
         import zipfile
         root = get_data_path("real")
         root.mkdir(parents=True, exist_ok=True)
+        # A clone of the repository already holds the zip: use it (this
+        # also works while the repository is private).
+        local = (Path(__file__).resolve().parents[2] / "data_release"
+                 / "ais_where_when_data.zip")
+        if local.exists() and "AIS_DATA_URL" not in os.environ:
+            print(f"[Real] extracting {local}")
+            zipfile.ZipFile(local).extractall(root)
+            return
         print(f"[Real] downloading {DATA_URL}")
         with urllib.request.urlopen(DATA_URL) as r:
             zipfile.ZipFile(io.BytesIO(r.read())).extractall(root)
