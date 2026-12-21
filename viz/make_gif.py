@@ -1,4 +1,5 @@
-"""Animated GIF of a few demo trips (same content as the viewer).
+"""Animated GIF of a few demo trips: the 25 scenarios as the ship sails
+(same content as the viewer).
 
 python make_gif.py demo.json out.gif [n_trips]
 """
@@ -27,7 +28,6 @@ D = json.load(open(sys.argv[1]))
 OUT = sys.argv[2]
 N = int(sys.argv[3]) if len(sys.argv) > 3 else 3
 C = {c["id"]: c for c in D["classes"]}
-KX = np.cos(np.radians(56))
 
 
 def name(c):
@@ -40,142 +40,106 @@ def name(c):
     )
 
 
+def spread(st):
+    p = np.array(st["scen"])[:, -1]
+    return float(np.linalg.norm(p - p.mean(0), axis=1).mean())
+
+
 def story(t):
-    """Trips where the model's confidence grows: rising p_true, to a port."""
-    p = [s["p_true"] for s in t["steps"]]
-    return (p[-1] - p[0]) + 0.3 * (C[t["dst"]]["kind"] == "berth") if p else -9
+    """Trips that show the point: wide clouds early, that tighten, to a
+    port."""
+    if len(t["steps"]) < 6:
+        return -9
+    sp = [spread(st) for st in t["steps"]]
+    berth = C[t["dst"]]["kind"] == "berth"
+    return np.mean(sp[:5]) - np.mean(sp[-5:]) + 30 * berth
 
 
 trips = sorted(D["trips"], key=story, reverse=True)[:N]
-SUB = 4  # sub-frames between two cuts
-frames = [
-    (ti, si, f)
-    for ti, t in enumerate(trips)
-    for si in range(len(t["steps"]))
-    for f in range(SUB)
-]
-
-fig = plt.figure(figsize=(9.6, 5.4), dpi=90, facecolor=SEA)
-ax = fig.add_axes([0, 0, 0.62, 1], facecolor=SEA)
-bx = fig.add_axes([0.66, 0.45, 0.31, 0.36], facecolor=SEA)
-tx = fig.add_axes([0.66, 0.08, 0.31, 0.25], facecolor=SEA)
-land = (
-    D["land"]["coordinates"]
-    if D["land"]["type"] == "MultiPolygon"
-    else [D["land"]["coordinates"]]
-)
+SUB = 2  # frames per cut
+frames = [(ti, si) for ti, t in enumerate(trips)
+          for si in range(len(t["steps"])) for _ in range(SUB)]
+fig = plt.figure(figsize=(9.6, 5.4), dpi=80, facecolor=SEA)
+ax = fig.add_axes([0, 0, 0.64, 1], facecolor=SEA)
+bx = fig.add_axes([0.69, 0.12, 0.28, 0.45], facecolor=SEA)
+land = D["land"]["coordinates"]
+HZ = D["horizons"]
 
 
-def base():
-    ax.clear()
-    ax.set_facecolor(SEA)
-    for poly in land:
-        ring = np.array(poly[0])
-        ax.add_patch(
-            Polygon(
-                np.c_[ring[:, 0] * KX, ring[:, 1]], fc=LAND, ec=COAST, lw=0.4
-            )
-        )
-    for c in D["classes"]:
-        if c["lat"] is not None:
-            ax.plot(
-                c["lon"] * KX,
-                c["lat"],
-                "o",
-                ms=3,
-                color="#5b86a6" if c["kind"] == "gate" else "#9fc3dc",
-            )
-    ax.set_xlim(2.8 * KX, 16.2 * KX)
-    ax.set_ylim(53.4, 59.2)
-    ax.set_aspect("equal")
-    ax.axis("off")
+def box(t):
+    pts = [p for st in t["steps"] for sc in st["scen"] for p in sc]
+    pts += [p for st in t["steps"] for p in st["truth"]]
+    pts += [[x, y] for x, y, _ in t["track"]]
+    a = np.array(pts)
+    lo, hi = a.min(0) - 20, a.max(0) + 20
+    c, r = (lo + hi) / 2, max((hi - lo).max() / 2, 60)
+    return c[0] - r * 1.1, c[0] + r * 1.1, c[1] - r, c[1] + r
+
+
+BOX = [box(t) for t in trips]
 
 
 def frame(i):
-    ti, si, f = frames[i]
-    t = trips[ti]
-    s = t["steps"][si]
-    nxt = t["steps"][min(si + 1, len(t["steps"]) - 1)]
-    h = s["t"] + f / SUB * (nxt["t"] - s["t"])
-    base()
+    ti, si = frames[i]
+    t, s = trips[ti], trips[ti]["steps"][si]
+    ax.clear()
+    ax.set_facecolor(SEA)
+    for poly in land:
+        ax.add_patch(Polygon(np.array(poly[0]), fc=LAND, ec=COAST, lw=0.4))
+    for c in D["classes"]:
+        if c["x"] is not None:
+            ax.plot(c["x"], c["y"], "o", ms=3,
+                    color="#5b86a6" if c["kind"] == "gate" else "#9fc3dc")
     tr = np.array(t["track"])
-    past, fut = tr[tr[:, 2] <= h], tr[tr[:, 2] >= h]
-    ax.plot(fut[:, 1] * KX, fut[:, 0], "--", color=TRUE, lw=1, alpha=0.5)
-    ax.plot(past[:, 1] * KX, past[:, 0], color=INK, lw=1.8)
+    past = tr[tr[:, 2] <= s["t"]]
     if len(past):
-        x, y = past[-1, 1] * KX, past[-1, 0]
-        for k, p in s["top"]:
-            c = C[k]
-            if c["lat"] is None or p < 0.03:
-                continue
-            ax.annotate(
-                "",
-                (c["lon"] * KX, c["lat"]),
-                (x, y),
-                arrowprops=dict(
-                    arrowstyle="-",
-                    color=ACC,
-                    lw=0.5 + 7 * p,
-                    alpha=0.35 + 0.65 * p,
-                    connectionstyle="arc3,rad=.15",
-                ),
-            )
-        ax.plot(x, y, "o", ms=7, color="white")
-    d = C[t["dst"]]
-    if d["lat"] is not None:
-        ax.plot(d["lon"] * KX, d["lat"], "o", ms=7, color=TRUE)
-        ax.text(
-            d["lon"] * KX + 0.08,
-            d["lat"] + 0.08,
-            name(d),
-            color=TRUE,
-            fontsize=9,
-        )
+        ax.plot(past[:, 0], past[:, 1], color=INK, lw=1.8)
+        x0 = past[-1, :2]
+    else:
+        x0 = tr[0, :2]
+    for sc in s["scen"]:
+        sc = np.array(sc)
+        ax.plot(np.r_[x0[0], sc[:, 0]], np.r_[x0[1], sc[:, 1]], color=ACC,
+                lw=0.9, alpha=0.45)
+        ax.plot(sc[-1, 0], sc[-1, 1], "o", ms=3, color=ACC)
+    tt = np.array(s["truth"])
+    ax.plot(np.r_[x0[0], tt[:, 0]], np.r_[x0[1], tt[:, 1]], "o-", color=TRUE,
+            lw=2, ms=3.5)
+    ax.plot(*x0, "o", ms=7, color="white")
+    b = BOX[ti]
+    ax.set_xlim(b[0], b[1])
+    ax.set_ylim(b[2], b[3])
+    ax.set_aspect("equal")
+    ax.axis("off")
     for txt in list(fig.texts):
         txt.remove()
-    fig.text(0.66, 0.965, "Port Oracle", color=INK, fontsize=14,
+    fig.text(0.69, 0.965, "Port Oracle", color=INK, fontsize=14,
              weight="bold", va="top")
-    fig.text(0.66, 0.915, f"{t['ship_type']} ship, {s['t']:.1f} h sailed, "
-             f"{s['hours_left']:.1f} h to go", color=MUTE, fontsize=9.5,
-             va="top")
-    # where
+    fig.text(0.69, 0.915, "Where will it be in 1 to 24 h?", color=MUTE,
+             fontsize=10, va="top")
+    fig.text(0.69, 0.84, f"{t['ship_type']} ship, {s['t']:.1f} h sailed\n"
+             f"to {name(C[t['dst']])}, {s['hours_left']:.1f} h to go",
+             color=INK, fontsize=9.5, va="top")
+    fig.text(0.69, 0.69, "orange: 25 scenarios (B5)\ngreen: where it went\n"
+             "(straight segments between the 6 horizons)",
+             color=MUTE, fontsize=8.5, va="top")
     bx.clear()
     bx.set_facecolor(SEA)
-    top = s["top"][:5]
-    if t["dst"] not in [k for k, _ in top]:  # always show the truth
-        top = top[:4] + [[t["dst"], s["p_true"]]]
-    names = [name(C[k]) for k, _ in top][::-1]
-    vals = [p for _, p in top][::-1]
-    cols = [TRUE if k == t["dst"] else ACC for k, _ in top][::-1]
-    bx.barh(names, vals, color=cols)
-    bx.set_xlim(0, 1)
-    bx.set_title("Where: next stop", color=MUTE, fontsize=10, loc="left")
-    bx.tick_params(colors=MUTE, labelsize=8.5)
+    sc = np.array(s["scen"])
+    d = np.linalg.norm(sc - tt[None], axis=2)
+    bx.boxplot(d, showfliers=False, widths=0.6,
+               medianprops=dict(color=TRUE, lw=2),
+               boxprops=dict(color=ACC), whiskerprops=dict(color=ACC),
+               capprops=dict(color=ACC))
+    bx.set_xticks(range(1, len(HZ) + 1), [f"+{h}" for h in HZ])
+    bx.set_title("km to the truth, by horizon (h)", color=MUTE, fontsize=9,
+                 loc="left")
+    bx.tick_params(colors=MUTE, labelsize=8)
     for sp in bx.spines.values():
-        sp.set_visible(False)
-    # when
-    tx.clear()
-    tx.set_facecolor(SEA)
-    e = D["time_edges"]
-    q = np.array(s["when_true"])
-    tb = max(i for i in range(len(q)) if s["hours_left"] >= e[i])
-    tx.bar(
-        range(len(q)),
-        q,
-        color=[TRUE if i == tb else ACC for i in range(len(q))],
-    )
-    tx.set_xticks(range(0, len(q), 2))
-    tx.set_xticklabels([f"{e[i]:g}" for i in range(0, len(q), 2)])
-    tx.set_yticks([])
-    tx.set_title(
-        "When: hours left (green: truth)", color=MUTE, fontsize=10, loc="left"
-    )
-    tx.tick_params(colors=MUTE, labelsize=8)
-    for sp in tx.spines.values():
         sp.set_visible(False)
     return []
 
 
 anim = FuncAnimation(fig, frame, frames=len(frames), blit=False)
-anim.save(OUT, writer=PillowWriter(fps=10))
+anim.save(OUT, writer=PillowWriter(fps=4))
 print(OUT, len(frames), "frames")

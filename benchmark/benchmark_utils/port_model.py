@@ -1,4 +1,5 @@
-"""Sample submission: gradient boosting, factorized as where x when.
+"""Port x time-to-arrival model (v3's best baseline, now an engine of the
+Sea-Lane baselines B4 and B5): gradient boosting, factorized as where x when.
 
     P(k, b | x) = P(k | x) * P(b | k, x)
 
@@ -29,11 +30,9 @@ from sklearn.ensemble import HistGradientBoostingClassifier as HGBC
 from sklearn.ensemble import HistGradientBoostingRegressor as HGBR
 from sklearn.model_selection import GroupShuffleSplit
 
-from benchmark_utils.base_solver import CompetSolver
-from benchmark_utils.baselines import (
-    CrewEncoder, Prior, bin_probs_lognormal, temper)
-from benchmark_utils.data import tabular_features
-from benchmark_utils.metric import P_MIN, time_bin
+from .baselines import CrewEncoder, Prior, bin_probs_lognormal, temper
+from .data import tabular_features
+from .metric import P_MIN, time_bin
 
 CAT = ["src_class", "ship_type", "nav", "crew_top"]
 
@@ -201,10 +200,3 @@ class FactorizedHGB:
         Pk, mu = self._raw(self.where_, self.when_, self._x(data, crew), pc)
         return self._combine(Pk, mu, self.T_, self.sigma_, self.lam_,
                              self.beta_, pc)
-
-
-class Solver(CompetSolver):
-    name = "HGB-factorized"
-
-    def get_model(self, meta):
-        return FactorizedHGB(meta)

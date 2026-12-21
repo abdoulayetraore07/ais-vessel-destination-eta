@@ -9,10 +9,15 @@
 dataset:
   - Real
 solver:
-  - Dummy
-  - HGB-factorized
+  - B0-static
+  - B1-dead-reckoning
+  - B2-hgb-point
+  - B3-knn-wake
+  - B4-port-then-track
+  - B5-sea-lane
   # - my_submission/submission.py
 seed: 42
-# One cross-validation fold per repetition: match the objective's n_splits.
-n_repetitions: 3
+# One cross-validation fold per repetition (the objective's N_FOLDS = 3),
+# then one run on the whole training set, which predicts the test sets.
+n_repetitions: 4
 no_timeout: true

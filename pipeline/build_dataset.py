@@ -40,7 +40,7 @@ COMPACT = Path(str(DATA_ROOT / "compact"))
 # public IMO numbers. Never commit it.
 SALT = os.environ["AIS_SALT"]
 TRAIN_END = datetime(2026, 11, 1)  # train trips arrive before this
-TEST_START = datetime(2026, 11, 2)  # test trips depart after this
+TEST_START = datetime(2026, 11, 2)  # test snapshots start here
 DATA_END = datetime(2026, 12, 12)  # last day of data (exclusive)
 # Time capsule: AIS_CAPSULE=<the OUT of the competition build> rebuilds only
 # a test set, from later data (AIS_TEST_START, AIS_DATA_END, ISO dates),
@@ -144,10 +144,15 @@ def main():
     t_arr = pl.from_epoch("t_arr", time_unit="s")
     trips = trips.with_columns(t_dep.alias("dep_dt"), t_arr.alias("arr_dt"))
     train = trips.filter(pl.col("arr_dt") < TRAIN_END)
+    # Every trip still under way after TEST_START is a candidate, whenever
+    # it departed (train trips all arrived before TRAIN_END). Snapshot
+    # instants stop MAX_H before DATA_END, so that every trip at sea at an
+    # instant (MAX_H at most) ends inside the data: no window censoring.
+    # (v3 kept trips departing after TEST_START and before DATA_END - MAX_H:
+    # measured on the moving fleet at the test instants, 74 % eligible in
+    # the first week, 66 % in the 5th and 5 % in the last one.)
     test = trips.filter(
-        (pl.col("dep_dt") >= TEST_START)
-        & (pl.col("arr_dt") < DATA_END)
-        & (pl.col("dep_dt") < pl.lit(DATA_END) - pl.duration(hours=MAX_H))
+        (pl.col("arr_dt") > TEST_START) & (pl.col("arr_dt") < DATA_END)
     )
 
     # ---- cap per ship and ISO week (ferries run the same route 5-20x/week) --
@@ -328,7 +333,7 @@ def snapshot_pick(test, rng):
     """One (trip, snapshot instant) per ship, the ship at sea at the instant
     (see SNAP_EVERY_H). Adds ``t_cut``; trips never at sea at an instant
     cannot be picked."""
-    t0, t1 = epoch(TEST_START), epoch(DATA_END)
+    t0, t1 = epoch(TEST_START), epoch(DATA_END) - MAX_H * 3600
     n = int((t1 - t0) / 3600 / SNAP_EVERY_H)
     inst = np.sort(rng.uniform(t0, t1, n)).round().astype(np.int64)
     dep = test["t_dep"].to_numpy() + int(MIN_ELAPSED_H * 3600)

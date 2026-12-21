@@ -1,9 +1,10 @@
-"""Organizer-side: predictions along whole trips, for the viewer and the GIF.
+"""Organizer-side: scenarios along whole trips, for the viewer and the GIF.
 
 Demo trips are trips of the held-out ships (never in train, never in test)
 from the training period, so nothing here reveals a test label. Each trip
-is cut at 5 %, 10 %, ..., 95 % of its duration; the sample submission,
-trained on the full training set, predicts every cut.
+is cut at 5 %, 10 %, ..., 95 % of its duration; the sample submission (B5),
+trained on the full training set, gives its 25 scenarios at every cut, with
+the true positions at the six horizons and the score of the cut.
 
     python make_demo.py WORK OUT DATA_HOME  ->  OUT/demo.json
 """
@@ -23,7 +24,8 @@ sys.path.insert(0, str(HERE.parent / "benchmark"))
 sys.argv = [sys.argv[0], str(WORK), str(OUT)]
 import features as F  # noqa: E402
 from benchmark_utils.data import AISData, load_meta, load_split  # noqa: E402
-from benchmark_utils.metric import TIME_EDGES  # noqa: E402
+from benchmark_utils.metric import (HORIZONS_H, energy_score,  # noqa: E402
+                                    positions)
 
 FRACS = np.round(np.arange(0.05, 0.96, 0.05), 2)
 
@@ -84,20 +86,28 @@ def main():
         "crew_dest",
         "crew_eta_h",
     ]
+    tg = F.targets_for(s)
+    s = s.join(tg, on="sample_id", how="inner")
     data = AISData(s.select(cols).to_pandas(), pts.to_pandas())
+    Y, ok = positions(s.select(tg.columns).to_pandas())
 
-    from solvers.hgb_factorized import FactorizedHGB  # noqa: E402
+    from benchmark_utils.port_track import PortThenTrack  # noqa: E402
+
+    class SeaLane(PortThenTrack):  # = benchmark/solvers/sea_lane.py
+        match, tau, stratified = "kinematic", 8.0, True
 
     meta = load_meta(DATA_HOME / "real" / "meta")
-    model = FactorizedHGB(meta).fit(load_split(DATA_HOME / "real" / "train"))
-    P = model.predict(data)  # (n, K, B)
+    model = SeaLane(meta).fit(load_split(DATA_HOME / "real" / "train"))
+    X = model.predict(data)  # (n, 25, 6, 2) km
+    P = model.predict_proba(data).sum(2)  # (n, K) next stop
+    es = energy_score(Y, X, ok)
     classes = meta["classes"]
 
-    # full tracks (organizer data), every 10 min
     out_trips = []
     sd = s.select("sample_id", "trip", "frac", "t_cut", "y_port", "y_hours",
                   "crew_dest", "crew_eta_h")
     idx = {sid: i for i, sid in enumerate(data.samples["sample_id"])}
+    r1 = lambda a: np.round(np.asarray(a, float), 1).tolist()  # noqa: E731
     for r in demo.iter_rows(named=True):
         b = r["mmsi"] % F.NB
         pos = (
@@ -110,76 +120,54 @@ def main():
             .group_by("g", maintain_order=True)
             .first()
         )
+        tx, ty = F.to_km(pos["lat"].to_numpy(), pos["lon"].to_numpy())
         steps = []
-        for c in (
-            sd.filter(pl.col("trip") == r["trip"])
-            .sort("frac")
-            .iter_rows(named=True)
-        ):
+        for c in (sd.filter(pl.col("trip") == r["trip"]).sort("frac")
+                  .iter_rows(named=True)):
             if c["sample_id"] not in idx:
                 continue
-            p = P[idx[c["sample_id"]]]
-            pk = p.sum(1)
-            top = np.argsort(-pk)[:6]
-            steps.append(
-                dict(
-                    frac=c["frac"],
-                    t=(c["t_cut"] - r["t_dep"]) / 3600,
-                    hours_left=round(c["y_hours"], 2),
-                    top=[[int(k), round(float(pk[k]), 4)] for k in top],
-                    p_true=round(float(pk[r["y_port"]]), 4),
-                    when_true=[
-                        round(float(x), 4)
-                        for x in p[r["y_port"]] / max(pk[r["y_port"]], 1e-9)
-                    ],
-                    when_all=[round(float(x), 4) for x in p.sum(0)],
-                    crew_dest=c["crew_dest"] or "",
-                    crew_eta_h=None if c["crew_eta_h"] is None
-                    else round(float(c["crew_eta_h"]), 1),
-                )
-            )
-        out_trips.append(
-            dict(
-                ship_type=ships.filter(pl.col("mmsi") == r["mmsi"])[
-                    "ship_type"
-                ][0],
-                src=int(r["src_class"]),
-                dst=int(r["y_port"]),
-                dur_h=round(r["dur_h"], 2),
-                track=[
-                    [
-                        round(la, 4),
-                        round(lo, 4),
-                        round((t - r["t_dep"]) / 3600, 3),
-                    ]
-                    for la, lo, t in pos.select("lat", "lon", "t").iter_rows()
-                ],
-                steps=steps,
-            )
-        )
-    land = json.loads((HERE / "assets" / "land_dk.geojson").read_text())
+            i = idx[c["sample_id"]]
+            top = np.argsort(-P[i])[:4]
+            steps.append(dict(
+                frac=c["frac"],
+                t=round((c["t_cut"] - r["t_dep"]) / 3600, 3),
+                hours_left=round(c["y_hours"], 2),
+                scen=[[r1(p) for p in sc] for sc in X[i]],
+                truth=[r1(p) for p in Y[i]],
+                ok=[bool(v) for v in ok[i]],
+                es=round(float(es[i]), 3),
+                top=[[int(k), round(float(P[i, k]), 3)] for k in top],
+                crew_dest=c["crew_dest"] or "",
+                crew_eta_h=None if c["crew_eta_h"] is None
+                else round(float(c["crew_eta_h"]), 1),
+            ))
+        out_trips.append(dict(
+            ship_type=ships.filter(pl.col("mmsi") == r["mmsi"])[
+                "ship_type"][0],
+            src=int(r["src_class"]),
+            dst=int(r["y_port"]),
+            dur_h=round(r["dur_h"], 2),
+            track=[[round(float(a), 2), round(float(b_), 2),
+                    round((t - r["t_dep"]) / 3600, 3)]
+                   for a, b_, t in zip(tx, ty, pos["t"].to_list())],
+            steps=steps,
+        ))
+    land = json.loads((HERE.parent / "starting_kit_assets"
+                       / "land_km.geojson").read_text())
     res = dict(
         classes=[
-            dict(
-                id=int(c.class_id),
-                kind=c.kind,
-                name=c.name,
-                lat=None if np.isnan(c.lat) else round(c.lat, 4),
-                lon=None if np.isnan(c.lon) else round(c.lon, 4),
-            )
+            dict(id=int(c.class_id), kind=c.kind, name=c.name,
+                 x=None if np.isnan(c.x_km) else round(float(c.x_km), 1),
+                 y=None if np.isnan(c.y_km) else round(float(c.y_km), 1))
             for c in classes.itertuples()
         ],
-        time_edges=[float(x) if np.isfinite(x) else None for x in TIME_EDGES],
+        horizons=[int(h) for h in HORIZONS_H],
         trips=out_trips,
         land=land["geometry"],
     )
     (OUT / "demo.json").write_text(json.dumps(res, separators=(",", ":")))
-    print(
-        "demo trips",
-        len(out_trips),
-        "size KB",
-        (OUT / "demo.json").stat().st_size // 1024,
-    )
+    print("demo trips", len(out_trips), "size KB",
+          (OUT / "demo.json").stat().st_size // 1024)
 
 
 if __name__ == "__main__":

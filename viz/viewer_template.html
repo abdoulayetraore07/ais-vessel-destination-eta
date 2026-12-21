@@ -3,14 +3,14 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Port Oracle: Ship destination and arrival, live</title>
-<meta name="claude:search" content="An interactive map that replays ship trips in Danish waters and shows, at each moment, a model's probabilities for the next port and the hours left. Pick a trip, press play or drag the slider; arcs show the bets, side charts show the destination and arrival-time distributions. A maritime forecasting demo and AIS trajectory viewer.">
+<title>Port Oracle: where will this ship be in 24 hours?</title>
+<meta name="claude:search" content="An interactive map that replays ship trips in Danish waters and shows, at each moment, 25 forecast scenarios of where the ship will be 1 to 24 hours later, against where it really went. Pick a trip, press play or drag the slider, pick a horizon. A maritime trajectory forecasting demo on AIS data.">
 <style>
 :root{--sea:#0b1d2e;--sea2:#0f2740;--land:#1f3a4f;--coast:#3d6a86;--ink:#e8f1f7;--mute:#8fa9bd;
---acc:#ffb547;--true:#4fe3a1;--bad:#ff6b6b;--card:#10263a;--line:#1d3d57}
+--acc:#ffb547;--true:#4fe3a1;--card:#10263a;--line:#1d3d57}
 *{box-sizing:border-box}html,body{margin:0;height:100%;background:var(--sea);color:var(--ink);
 font:14px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
-.app{display:grid;grid-template-columns:minmax(0,1fr) 380px;height:100vh}
+.app{display:grid;grid-template-columns:minmax(0,1fr) 370px;height:100vh}
 .mapwrap{position:relative;overflow:hidden}
 canvas{display:block;width:100%;height:100%}
 .legend{position:absolute;left:14px;bottom:12px;font-size:12px;color:var(--mute);background:#0b1d2ecc;
@@ -21,13 +21,14 @@ padding:8px 10px;border-radius:8px;border:1px solid var(--line)}
 aside{background:var(--sea2);border-left:1px solid var(--line);padding:14px 16px;overflow:auto;display:flex;flex-direction:column;gap:12px}
 .row{display:flex;gap:8px;align-items:center}
 select,button{background:var(--card);color:var(--ink);border:1px solid var(--line);border-radius:8px;padding:7px 10px;font:inherit}
-button{cursor:pointer}button:hover{border-color:var(--coast)}
+button{cursor:pointer}button:hover{border-color:var(--coast)}button.on{border-color:var(--acc);color:var(--acc)}
 select{flex:1;min-width:0}
 input[type=range]{width:100%;accent-color:var(--acc)}
 .card{background:var(--card);border:1px solid var(--line);border-radius:10px;padding:10px 12px}
 .card h2{margin:0 0 6px;font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--mute);font-weight:600}
 .kpis{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
-.kpi b{display:block;font-size:18px}.kpi span{font-size:11.5px;color:var(--mute)}
+.kpi b{display:block;font-size:18px;font-variant-numeric:tabular-nums}.kpi span{font-size:11.5px;color:var(--mute)}
+.hz{display:flex;gap:4px;flex-wrap:wrap}.hz button{padding:4px 8px;font-size:12.5px}
 .bar{display:grid;grid-template-columns:150px 1fr 44px;gap:8px;align-items:center;margin:4px 0;font-size:12.5px}
 .bar .n{white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .bar .t{height:12px;background:#0b1d2e;border-radius:6px;overflow:hidden}
@@ -42,52 +43,56 @@ label.sw{display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--mu
 </head>
 <body>
 <div class="app">
-  <div class="mapwrap"><canvas id="map"></canvas>
-    <div class="title"><h1>Port Oracle</h1><p>A ship in mid-trip: where will it stop next, and in how many hours?</p></div>
+  <div class="mapwrap"><canvas id="map" aria-label="Map of the trip and the scenarios"></canvas>
+    <div class="title"><h1>Port Oracle · Sea-Lane</h1><p>Where will this ship be in 1, 2, 4, 8, 16 and 24 hours? 25 scenarios.</p></div>
     <div class="legend">
       <i style="background:var(--ink)"></i>track so far
-      <i style="background:var(--true);opacity:.6"></i>rest of the trip (hidden from the model)
-      <i style="background:var(--acc)"></i>model's bets (thickness = probability)
+      <i style="background:var(--acc)"></i>25 scenarios (dots: the chosen horizon)
+      <i style="background:var(--true)"></i>where it really went
     </div>
   </div>
   <aside>
-    <div class="row"><select id="trip"></select></div>
+    <div class="row"><select id="trip" aria-label="Trip"></select></div>
     <div class="row"><button id="play" aria-label="Play or pause">▶ Play</button>
       <input id="step" type="range" min="0" max="18" value="0" aria-label="Trip progress">
     </div>
-    <label class="sw"><input type="checkbox" id="reveal" checked> show the true destination and the rest of the trip</label>
+    <div class="card"><h2>Horizon</h2><div class="hz" id="hz"></div></div>
+    <label class="sw"><input type="checkbox" id="reveal" checked> show where the ship really went</label>
+    <label class="sw"><input type="checkbox" id="follow" checked> zoom on the ship</label>
     <div class="card kpis">
       <div class="kpi"><b id="kElapsed">-</b><span>hours sailed</span></div>
-      <div class="kpi"><b id="kLeft">-</b><span>hours left (truth)</span></div>
-      <div class="kpi"><b id="kNll">-</b><span>score here (NLL)</span></div>
+      <div class="kpi"><b id="kSpread">-</b><span>spread at horizon (km)</span></div>
+      <div class="kpi"><b id="kEs">-</b><span>score here (lower is better)</span></div>
     </div>
+    <div class="card"><h2>Distance to the truth at each horizon (km)</h2>
+      <svg id="dist" width="100%" height="120" role="img" aria-label="Distance from each scenario to the truth, per horizon"></svg>
+      <div class="note">Each dot: one scenario. Green bar: the median. A good cloud is tight when it can be, wide when it must.</div></div>
     <div class="card"><h2>What the crew says (an input)</h2><div id="crew" class="note"></div></div>
-    <div class="card"><h2>Where: next stop</h2><div id="where"></div></div>
-    <div class="card"><h2 id="whenTitle">When: hours left</h2><svg id="when" width="100%" height="120" role="img" aria-label="Probability of each time bin"></svg>
-      <div class="note">Bins of hours left. The green tick marks the true arrival.</div></div>
-    <div class="card"><h2>Confidence in the true destination along the trip</h2>
-      <svg id="spark" width="100%" height="90" role="img" aria-label="Probability of the true destination over the trip"></svg></div>
-    <div class="note">Model: the challenge's sample submission (gradient boosting, calibrated), trained without ever
-      seeing these ships. Data: AIS of the Danish Maritime Authority. Coastline: Natural Earth (public domain).</div>
+    <div class="card"><h2>Next stop (optional table)</h2><div id="where"></div></div>
+    <div class="note">Model: the challenge's sample submission (B5: port x time model, then real tracks of other ships),
+      trained without ever seeing these ships. Data: AIS of the Danish Maritime Authority. Coastline: Natural Earth (public domain).
+      Positions in km (UTM 32N). A scenario is six positions: the map joins them with straight segments, so a
+      line may cut a cape that the ship sails around.</div>
   </aside>
 </div>
 <script id="data" type="application/json">__DATA__</script>
 <script>
 const D = JSON.parse(document.getElementById('data').textContent);
 const C = Object.fromEntries(D.classes.map(c => [c.id, c]));
+const HZ = D.horizons;
 const cv = document.getElementById('map'), ctx = cv.getContext('2d');
-const BOX = {lat0: 53.3, lat1: 59.3, lon0: 3.5, lon1: 16.5};
-let W, H, scale, ox, oy;
-const kx = Math.cos(56 * Math.PI / 180);
+const FULL = {x0: -430, x1: 490, y0: -350, y1: 430};
+let W, H, view = {...FULL}, scale, ox, oy;
+function setScale() {
+  const sx = W / (view.x1 - view.x0), sy = H / (view.y1 - view.y0);
+  scale = Math.min(sx, sy); ox = (W - (view.x1 - view.x0) * scale) / 2; oy = (H - (view.y1 - view.y0) * scale) / 2;
+}
 function resize() {
   const r = cv.getBoundingClientRect(), dpr = window.devicePixelRatio || 1;
   cv.width = r.width * dpr; cv.height = r.height * dpr; ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-  W = r.width; H = r.height;
-  const sx = W / ((BOX.lon1 - BOX.lon0) * kx), sy = H / (BOX.lat1 - BOX.lat0);
-  scale = Math.min(sx, sy); ox = (W - (BOX.lon1 - BOX.lon0) * kx * scale) / 2; oy = (H - (BOX.lat1 - BOX.lat0) * scale) / 2;
-  draw();
+  W = r.width; H = r.height; draw();
 }
-const P = (lat, lon) => [ox + (lon - BOX.lon0) * kx * scale, oy + (BOX.lat1 - lat) * scale];
+const P = (x, y) => [ox + (x - view.x0) * scale, oy + (view.y1 - y) * scale];
 function fmtName(c) { return !c ? '?' : (c.kind === 'other' ? 'elsewhere (rare place)' : c.name); }
 function fmtSrc(c) { return !c ? '?' : (c.kind === 'gate' ? c.name.replace('Exit', 'entry') : c.kind === 'other' ? 'a rare place' : c.name); }
 const sel = document.getElementById('trip');
@@ -96,125 +101,127 @@ D.trips.forEach((t, i) => {
   o.textContent = `${t.ship_type} · from ${fmtSrc(C[t.src])} to ${fmtName(C[t.dst])} · ${t.dur_h.toFixed(0)} h`;
   sel.appendChild(o);
 });
-let ti = 0, pos = 0, playing = false, last = 0;
-const slider = document.getElementById('step'), reveal = document.getElementById('reveal');
+let ti = 0, pos = 0, hj = 5, playing = false, last = 0;
+const slider = document.getElementById('step'), reveal = document.getElementById('reveal'), follow = document.getElementById('follow');
+const hzBox = document.getElementById('hz');
+HZ.forEach((h, j) => { const b = document.createElement('button'); b.textContent = `+${h} h`; b.dataset.j = j;
+  b.addEventListener('click', () => { hj = j; refresh(); }); hzBox.appendChild(b); });
 function trip() { return D.trips[ti]; }
-function interpTrack(t, h) {
+function curStep() { const s = trip().steps; return s[Math.min(s.length - 1, Math.round(pos))]; }
+function here(t, h) {
   const tr = t.track; if (!tr.length) return null;
   let i = 0; while (i < tr.length - 1 && tr[i + 1][2] < h) i++;
   const a = tr[i], b = tr[Math.min(i + 1, tr.length - 1)];
   const f = b[2] > a[2] ? Math.min(1, Math.max(0, (h - a[2]) / (b[2] - a[2]))) : 0;
-  return [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), Math.atan2((b[1] - a[1]) * kx, b[0] - a[0])];
+  return [a[0] + f * (b[0] - a[0]), a[1] + f * (b[1] - a[1]), Math.atan2(b[0] - a[0], b[1] - a[1])];
+}
+function fit(step, c) {
+  if (!follow.checked) { view = {...FULL}; return; }
+  let xs = [c[0]], ys = [c[1]];
+  for (const sc of step.scen) for (const p of sc) { xs.push(p[0]); ys.push(p[1]); }
+  if (reveal.checked) for (const p of step.truth) { xs.push(p[0]); ys.push(p[1]); }
+  const pad = 25, x0 = Math.min(...xs) - pad, x1 = Math.max(...xs) + pad, y0 = Math.min(...ys) - pad, y1 = Math.max(...ys) + pad;
+  const r = Math.max(x1 - x0, y1 - y0, 120) / 2, cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+  view = {x0: cx - r, x1: cx + r, y0: cy - r, y1: cy + r};
 }
 function drawLand() {
-  ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--land');
-  ctx.strokeStyle = getComputedStyle(document.body).getPropertyValue('--coast'); ctx.lineWidth = 0.7;
-  const polys = D.land.type === 'MultiPolygon' ? D.land.coordinates : [D.land.coordinates];
-  ctx.beginPath();
-  for (const poly of polys) for (const ring of poly) {
-    ring.forEach(([lo, la], k) => { const [x, y] = P(la, lo); k ? ctx.lineTo(x, y) : ctx.moveTo(x, y); });
+  ctx.fillStyle = '#1f3a4f'; ctx.strokeStyle = '#3d6a86'; ctx.lineWidth = 0.7; ctx.beginPath();
+  for (const poly of D.land.coordinates) for (const ring of poly) {
+    ring.forEach(([x, y], k) => { const [a, b] = P(x, y); k ? ctx.lineTo(a, b) : ctx.moveTo(a, b); });
     ctx.closePath();
   }
   ctx.fill('evenodd'); ctx.stroke();
 }
-function drawPlaces(step) {
-  const t = trip(), probs = Object.fromEntries((step ? step.top : []).map(([k, p]) => [k, p]));
+function drawPlaces() {
   for (const c of D.classes) {
-    if (c.lat == null) continue;
-    const [x, y] = P(c.lat, c.lon), isTrue = reveal.checked && c.id === t.dst;
-    ctx.beginPath(); ctx.arc(x, y, c.kind === 'gate' ? 4 : 3.2, 0, 7);
-    ctx.fillStyle = isTrue ? '#4fe3a1' : (c.kind === 'gate' ? '#5b86a6' : '#9fc3dc'); ctx.fill();
-    if (probs[c.id] > 0.04 || isTrue) {
-      ctx.fillStyle = isTrue ? '#4fe3a1' : '#e8f1f7'; ctx.font = '11px system-ui';
-      const lab = c.name.replace(/^Port \d+ \(/, '').replace(/\)$/, ''), tw = ctx.measureText(lab).width;
-      ctx.fillText(lab, x + 6 + tw > W - 4 ? x - 6 - tw : x + 6, y - 5);
-    }
+    if (c.x == null) continue;
+    const [x, y] = P(c.x, c.y);
+    if (x < -10 || y < -10 || x > W + 10 || y > H + 10) continue;
+    ctx.beginPath(); ctx.arc(x, y, c.kind === 'gate' ? 3.5 : 2.6, 0, 7);
+    ctx.fillStyle = c.kind === 'gate' ? '#5b86a6' : '#9fc3dc'; ctx.fill();
   }
 }
 function draw() {
   if (!W) return;
-  ctx.fillStyle = getComputedStyle(document.body).getPropertyValue('--sea'); ctx.fillRect(0, 0, W, H);
-  drawLand();
   const t = trip(), steps = t.steps; if (!steps.length) return;
-  const si = Math.min(steps.length - 1, Math.floor(pos)), step = steps[si];
-  const h = step.t + (pos - si) * ((steps[Math.min(si + 1, steps.length - 1)].t - step.t));
-  // future (dashed)
-  if (reveal.checked) {
-    ctx.setLineDash([4, 5]); ctx.strokeStyle = 'rgba(79,227,161,.55)'; ctx.lineWidth = 1.6; ctx.beginPath();
-    let started = false;
-    for (const [la, lo, tt] of t.track) if (tt >= h) { const [x, y] = P(la, lo); started ? ctx.lineTo(x, y) : ctx.moveTo(x, y); started = true; }
-    ctx.stroke(); ctx.setLineDash([]);
-  }
-  // past
+  const step = curStep(), si = Math.min(steps.length - 1, Math.round(pos));
+  const c = here(t, step.t);
+  fit(step, c); setScale();
+  ctx.fillStyle = '#0b1d2e'; ctx.fillRect(0, 0, W, H);
+  drawLand(); drawPlaces();
+  // track so far
   ctx.strokeStyle = '#e8f1f7'; ctx.lineWidth = 2; ctx.beginPath();
-  let k = 0; for (const [la, lo, tt] of t.track) { if (tt > h) break; const [x, y] = P(la, lo); k++ ? ctx.lineTo(x, y) : ctx.moveTo(x, y); }
-  const here = interpTrack(t, h);
-  if (here) { const [x, y] = P(here[0], here[1]); ctx.lineTo(x, y); ctx.stroke();
-    // bets
-    for (const [c, p] of step.top) {
-      const cc = C[c]; if (!cc || cc.lat == null || p < 0.02) continue;
-      const [tx, ty] = P(cc.lat, cc.lon);
-      ctx.strokeStyle = `rgba(255,181,71,${0.25 + 0.75 * p})`; ctx.lineWidth = 1 + 9 * p;
-      ctx.beginPath(); ctx.moveTo(x, y);
-      const mx = (x + tx) / 2 - (ty - y) * 0.12, my = (y + ty) / 2 + (tx - x) * 0.12;
-      ctx.quadraticCurveTo(mx, my, tx, ty); ctx.stroke();
-    }
-    // ship
-    ctx.save(); ctx.translate(x, y); ctx.rotate(here[2]);
-    ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(5, 7); ctx.lineTo(-5, 7); ctx.closePath(); ctx.fill();
-    ctx.restore();
-  } else ctx.stroke();
-  drawPlaces(step);
+  let k = 0; for (const [x, y, tt] of t.track) { if (tt > step.t) break; const [a, b] = P(x, y); k++ ? ctx.lineTo(a, b) : ctx.moveTo(a, b); }
+  const [cx, cy] = P(c[0], c[1]); ctx.lineTo(cx, cy); ctx.stroke();
+  // scenarios
+  for (const sc of step.scen) {
+    ctx.strokeStyle = 'rgba(255,181,71,.38)'; ctx.lineWidth = 1.1; ctx.beginPath(); ctx.moveTo(cx, cy);
+    for (const p of sc) { const [a, b] = P(p[0], p[1]); ctx.lineTo(a, b); }
+    ctx.stroke();
+    const [a, b] = P(sc[hj][0], sc[hj][1]);
+    ctx.beginPath(); ctx.arc(a, b, 3.4, 0, 7); ctx.fillStyle = '#ffb547'; ctx.fill();
+    ctx.lineWidth = 1.5; ctx.strokeStyle = '#0b1d2e'; ctx.stroke();
+  }
+  // truth
+  if (reveal.checked) {
+    ctx.strokeStyle = '#4fe3a1'; ctx.lineWidth = 2.4; ctx.beginPath(); ctx.moveTo(cx, cy);
+    for (const p of step.truth) { const [a, b] = P(p[0], p[1]); ctx.lineTo(a, b); }
+    ctx.stroke();
+    step.truth.forEach((p, j) => { const [a, b] = P(p[0], p[1]);
+      ctx.beginPath(); ctx.arc(a, b, j === hj ? 6 : 3, 0, 7); ctx.fillStyle = step.ok[j] ? '#4fe3a1' : '#8fa9bd'; ctx.fill();
+      if (j === hj) { ctx.lineWidth = 2; ctx.strokeStyle = '#0b1d2e'; ctx.stroke(); } });
+  }
+  // ship
+  ctx.save(); ctx.translate(cx, cy); ctx.rotate(c[2]);
+  ctx.fillStyle = '#ffffff'; ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(5, 7); ctx.lineTo(-5, 7); ctx.closePath(); ctx.fill();
+  ctx.restore();
+  // scale bar
+  const km = view.x1 - view.x0 > 500 ? 100 : view.x1 - view.x0 > 200 ? 50 : 20;
+  ctx.strokeStyle = '#8fa9bd'; ctx.lineWidth = 2; ctx.beginPath(); ctx.moveTo(W - 30 - km * scale, H - 24); ctx.lineTo(W - 30, H - 24); ctx.stroke();
+  ctx.fillStyle = '#8fa9bd'; ctx.font = '11px system-ui'; ctx.textAlign = 'right'; ctx.fillText(`${km} km`, W - 30, H - 30); ctx.textAlign = 'left';
 }
-function edgesLabel(i) { const e = D.time_edges; return e[i + 1] == null ? `>${e[i]}` : `${e[i]}-${e[i + 1]}`; }
 function panel() {
-  const t = trip(), steps = t.steps; if (!steps.length) return;
-  const si = Math.min(steps.length - 1, Math.round(pos)), s = steps[si];
+  const t = trip(), s = curStep(); if (!s) return;
+  [...hzBox.children].forEach((b, j) => b.classList.toggle('on', j === hj));
   document.getElementById('kElapsed').textContent = s.t.toFixed(1);
+  const pts = s.scen.map(sc => sc[hj]), mx = pts.reduce((a, p) => a + p[0], 0) / pts.length, my = pts.reduce((a, p) => a + p[1], 0) / pts.length;
+  document.getElementById('kSpread').textContent = (pts.reduce((a, p) => a + Math.hypot(p[0] - mx, p[1] - my), 0) / pts.length).toFixed(0);
+  document.getElementById('kEs').textContent = reveal.checked ? s.es.toFixed(2) : '?';
   const cd = (s.crew_dest || '').trim(), ce = s.crew_eta_h;
   document.getElementById('crew').textContent = (cd ? `Destination typed: "${cd}"` : 'No destination typed')
     + (ce == null ? ', no usable ETA.' : `, ETA ${ce >= 0 ? 'in ' + ce.toFixed(1) + ' h' : Math.abs(ce).toFixed(1) + ' h ago (stale)'}.`);
-  document.getElementById('kLeft').textContent = reveal.checked ? s.hours_left.toFixed(1) : '?';
-  const e = D.time_edges; let tb = 0; while (tb < e.length - 2 && e[tb + 1] != null && s.hours_left >= e[tb + 1]) tb++;
-  const pj = Math.max(s.p_true * s.when_true[tb], 1e-6);
-  document.getElementById('kNll').textContent = reveal.checked ? (-Math.log(pj)).toFixed(2) : '?';
-  const top = s.top.slice(); if (reveal.checked && !top.some(([k]) => k === t.dst)) top.push([t.dst, s.p_true]);
+  const top = s.top.slice();
   document.getElementById('where').innerHTML = top.map(([k, p]) =>
     `<div class="bar ${reveal.checked && k === t.dst ? 'true' : ''}"><div class="n" title="${fmtName(C[k])}">${fmtName(C[k])}</div>` +
     `<div class="t"><div class="f" style="width:${(100 * p).toFixed(1)}%"></div></div><div class="v">${(100 * p).toFixed(0)}%</div></div>`).join('');
-  // when
-  const svg = document.getElementById('when'), w = svg.clientWidth || 340, hh = 120, n = e.length - 1, bw = (w - 10) / n;
-  const q = reveal.checked ? s.when_true : s.when_all, mx = Math.max(...q, 1e-9);
-  document.getElementById('whenTitle').textContent = reveal.checked ? 'When: hours left, if it goes to the true destination' : 'When: hours left (all destinations)';
-  let out = '';
-  q.forEach((v, i) => { const bh = (hh - 30) * v / mx;
-    out += `<rect x="${5 + i * bw + 1}" y="${hh - 18 - bh}" width="${bw - 2}" height="${bh}" rx="2" fill="${reveal.checked && i === tb ? '#4fe3a1' : '#ffb547'}" opacity="${reveal.checked && i === tb ? 1 : .8}"/>`;
-    if (i % 2 === 0) out += `<text x="${5 + i * bw + bw / 2}" y="${hh - 4}" text-anchor="middle">${edgesLabel(i)}</text>`; });
+  // distances
+  const svg = document.getElementById('dist'), w = svg.clientWidth || 330, hh = 120;
+  if (!reveal.checked) { svg.innerHTML = `<text x="${w / 2}" y="${hh / 2}" text-anchor="middle">tick "show where the ship really went"</text>`; return; }
+  const d = HZ.map((_, j) => s.scen.map(sc => Math.hypot(sc[j][0] - s.truth[j][0], sc[j][1] - s.truth[j][1])));
+  const top_ = Math.max(10, ...d.flat()), bw = (w - 40) / HZ.length;
+  let out = `<line x1="34" x2="${w - 4}" y1="${hh - 18}" y2="${hh - 18}" stroke="#1d3d57"/><text x="30" y="12" text-anchor="end">${top_.toFixed(0)}</text><text x="30" y="${hh - 18}" text-anchor="end">0</text>`;
+  d.forEach((v, j) => {
+    const x = 38 + j * bw + bw / 2, sorted = v.slice().sort((a, b) => a - b), med = sorted[Math.floor(sorted.length / 2)];
+    v.forEach((u, m) => { out += `<circle cx="${x - 10 + 20 * (m / 24)}" cy="${hh - 18 - (hh - 30) * u / top_}" r="2" fill="${j === hj ? '#ffb547' : '#8fa9bd'}" opacity=".8"/>`; });
+    out += `<line x1="${x - 13}" x2="${x + 13}" y1="${hh - 18 - (hh - 30) * med / top_}" y2="${hh - 18 - (hh - 30) * med / top_}" stroke="#4fe3a1" stroke-width="2.5"/>`;
+    out += `<text x="${x}" y="${hh - 4}" text-anchor="middle">+${HZ[j]} h</text>`;
+  });
   svg.innerHTML = out;
-  // spark
-  const sp = document.getElementById('spark'), sw = sp.clientWidth || 340, sh = 90;
-  const pts = steps.map((x, i) => [8 + i * (sw - 16) / Math.max(1, steps.length - 1), sh - 14 - (sh - 26) * x.p_true]);
-  let sv = `<line x1="8" x2="${sw - 8}" y1="${sh - 14}" y2="${sh - 14}" stroke="#1d3d57"/>` +
-    `<text x="8" y="10">100%</text><text x="8" y="${sh - 2}">departure</text><text x="${sw - 8}" y="${sh - 2}" text-anchor="end">arrival</text>`;
-  if (reveal.checked) {
-    sv += `<polyline fill="none" stroke="#4fe3a1" stroke-width="2" points="${pts.map(p => p.join(',')).join(' ')}"/>`;
-    sv += `<circle cx="${pts[si][0]}" cy="${pts[si][1]}" r="4" fill="#fff"/>`;
-  } else sv += `<text x="${sw / 2}" y="${sh / 2}" text-anchor="middle">tick the box above to see it</text>`;
-  sp.innerHTML = sv;
 }
-function setTrip(i) { ti = i; pos = 0; slider.max = trip().steps.length - 1; slider.value = 0; draw(); panel(); }
-sel.onchange = () => setTrip(+sel.value);
-slider.oninput = () => { pos = +slider.value; draw(); panel(); };
-reveal.onchange = () => { draw(); panel(); };
+function refresh() { draw(); panel(); }
+function setTrip(i) { ti = i; pos = 0; slider.max = trip().steps.length - 1; slider.value = 0; refresh(); }
+sel.addEventListener('change', () => setTrip(+sel.value));
+slider.addEventListener('input', () => { pos = +slider.value; refresh(); });
+reveal.addEventListener('change', refresh); follow.addEventListener('change', refresh);
 const btn = document.getElementById('play');
-btn.onclick = () => { playing = !playing; btn.textContent = playing ? '❚❚ Pause' : '▶ Play';
-  if (playing && pos >= trip().steps.length - 1) pos = 0; last = performance.now(); requestAnimationFrame(tick); };
+btn.addEventListener('click', () => { playing = !playing; btn.textContent = playing ? '❚❚ Pause' : '▶ Play';
+  if (playing && pos >= trip().steps.length - 1) pos = 0; last = performance.now(); requestAnimationFrame(tick); });
 function tick(now) {
   if (!playing) return;
-  pos += (now - last) / 900; last = now;
+  pos += (now - last) / 1100; last = now;
   const n = trip().steps.length - 1;
   if (pos >= n) { pos = n; playing = false; btn.textContent = '▶ Play'; }
-  slider.value = Math.round(pos); draw(); panel();
+  slider.value = Math.round(pos); refresh();
   if (playing) requestAnimationFrame(tick);
 }
 window.addEventListener('resize', () => { resize(); panel(); });
