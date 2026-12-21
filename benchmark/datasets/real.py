@@ -79,12 +79,14 @@ class Dataset(BaseDataset):
         s = test.samples.merge(labels, on="sample_id", validate="1:1")
         pub = s["ship_id"].map(_is_public).to_numpy()
         public = test.subset(pub.nonzero()[0])
+        tcols = ["y_port", "y_hours"]
+        tcols += [c for c in labels if c.startswith("pos_")]
         public.samples = public.samples.merge(
-            labels[["sample_id", "y_port", "y_hours"]], on="sample_id")
+            labels[["sample_id", *tcols]], on="sample_id")
         private = test.subset((~pub).nonzero()[0])
         save_split(public, root / "public")
         save_split(private, root / "private")
-        cols = ["sample_id", "y_port", "y_hours", "region"]
+        cols = ["sample_id", *tcols, "region"]
         cols += [c for c in ("snap",) if c in s]
         r = (s.loc[~pub, cols].set_index("sample_id")
              .loc[private.samples["sample_id"]].reset_index())
@@ -95,7 +97,7 @@ class Dataset(BaseDataset):
         r.to_parquet(ref / "private.parquet", index=False)
         # Public labels too (they are public): the scoring program scores
         # the average of the fold models' predictions on both test sets.
-        rp = (s.loc[pub, ["sample_id", "y_port", "y_hours", "region"]]
+        rp = (s.loc[pub, ["sample_id", *tcols, "region"]]
               .set_index("sample_id").loc[public.samples["sample_id"]]
               .reset_index())
         if "crew_dest" in public.samples:
@@ -106,10 +108,11 @@ class Dataset(BaseDataset):
         meta = root / "meta"
         meta.mkdir(exist_ok=True)
         cls = pd.read_parquet(src / "classes.parquet")
-        cls[["class_id", "kind", "name", "lat", "lon", "n_train"]].to_parquet(
+        cls[["class_id", "kind", "name", "lat", "lon", "x_km", "y_km",
+             "n_train"]].to_parquet(
             meta / "classes.parquet", index=False)
         places = pd.read_parquet(src / "places_raw.parquet")
-        places[["place", "kind", "lat", "lon"]].to_parquet(
+        places[["place", "kind", "lat", "lon", "x_km", "y_km"]].to_parquet(
             meta / "places.parquet", index=False)
         if (src / "README.md").exists():
             shutil.copy(src / "README.md", root / "README.md")

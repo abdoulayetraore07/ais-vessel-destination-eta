@@ -26,8 +26,9 @@ By participating in this competition you agree to the following.
    tune on them is cheating.
 7. **The official ranking is the time capsule.** Because the test weeks
    are public data, the final ranking is computed after the close by
-   re-running the frozen submissions on trips sailed after the competition
-   closed. A submission that carries answers or look-up tables of trips,
+   re-running the frozen submissions on ships at sea after the competition
+   closed. A submission that carries answers or look-up tables of trips or
+   positions,
    or that cannot be re-run on new data, is disqualified; the organizers
    read the code of the top entries.
 8. **Data.** The data contain data from the Danish Maritime Authority,

@@ -4,84 +4,98 @@ Each section below is a short summary. The
 [starting kit](https://github.com/abdoulayetraore07/ais-vessel-destination-eta/blob/main/starting_kit.ipynb) gives
 the full argument, with the data analysis behind each choice, and the
 [interactive viewer](https://github.com/abdoulayetraore07/ais-vessel-destination-eta/blob/main/viz/viewer.html)
-(download the file and open it in a browser) shows the task live.
+(download the file and open it in a browser) replays 40 ships and their 25 scenarios hour by hour.
 
 ## The task
 
 Every commercial ship in Danish waters broadcasts its position, speed and
 course every few seconds (AIS), and a destination and an ETA typed by its
-crew. We took 41,467 trips of 6,638 cargo ships, tankers and passenger
-ships and stopped the clock in the middle of each: the test sets are
-**calendar snapshots** of the sea, the ships at sea at random instants. From
-the track observed so far **and what the crew says**, predict jointly:
+crew. We stopped the clock at random instants in November and December
+2026 (**calendar snapshots** of the sea) and took, for each ship at sea on
+a trip, the track it has sailed so far and what its crew says. Forecast
+**where it will be 1, 2, 4, 8, 16 and 24 hours later**, as **25
+scenarios**: 25 possible trajectories, each a sequence of 6 positions in
+km.
 
-- **where** the ship will stop next: one of 69 ports, one of
-  12 exits of the covered area (the ship leaves the area, going on
-  to the North Sea, the Baltic or Norway), or "elsewhere" (a rare place);
-- **when**: the hours left, in 13 bins (0-1, 1-2, 2-3, 3-4, 4-6, 6-8, 8-12,
-  12-16, 16-24, 24-36, 36-48, 48-72, more than 72 h).
+Why scenarios? A ship at the mouth of the Great Belt goes north or south;
+a tanker may be at its berth in 6 hours, or still at anchor. One point in
+the middle is a position no ship will ever be at. The scenarios say which
+lanes, how likely (how many of the 25 take each one) and how fast. Ports,
+pilots, tugs and the coastguard plan with exactly this: who will be where,
+and with what certainty. The crew's destination and ETA help, but they are
+free text typed by hand: codes, typos, routes ("SKAW>GDANSK"), stale values
+or nothing at all. **The challenge is to read the motion for the first
+hours, guess the destination for the day, and fuse the track with the
+crew.**
 
-Port authorities, pilots, tug and berth operators plan with the arrival of
-ships. The crew's destination and ETA are free text typed by hand: codes,
-names, typos, routes ("SKAW>GDANSK"), stale values or nothing at all (a
-fifth of the test trips have no future ETA). The track never lies about
-where the ship is, but it cannot read the captain's mind. **The challenge is
-to fuse the two**: when to believe the crew, when to overrule it. A
-forecast with honest uncertainty ("70 % Aarhus in 4 to 6 h, 20 % it leaves
-towards the Baltic") is what a planner can use: a single guess is not.
+Once a ship has arrived (stopped at a berth, or left the area through one
+of its 12 exits), it stays at its arrival point: 69 % of the test ships
+have arrived within 24 h.
 
 ## The metric
 
-You predict a **probability table** `P[i, k, b]` (sample x destination x
-time bin), and are scored by the **mean negative log-likelihood** of what
-really happened, lower is better:
+You predict `X[i, m, h, :]`, scenario `m` of sample `i` at horizon `h`, in
+km. The score is the **energy score**, lower is better:
 
-    NLL = mean_i  -log max(P[i, k_i, b_i], 1e-6)
+    ES_i = mean_m |X_m - y| - 1/(2 M^2) sum_{m,m'} |X_m - X_m'|
 
-It is a strictly proper score: you score best, on average, by reporting the
-probabilities you actually believe, neither over- nor under-confident. It
-splits exactly into **where** (`-log P(k)`) plus **when** (`-log P(b | k)`),
-both shown on the leaderboard. The floor at 1e-6 caps the cost of a single
-confident mistake at 13.8, so a handful of trips cannot decide the ranking.
-Why not top-1 accuracy plus an ETA error? Because they reward a confident
-single guess, which is exactly what is not useful when a ship can still go
-two ways (starting kit, section 4).
+where `|.|` is the Euclidean norm over the 12 coordinates (6 horizons x 2)
+and `y` the true trajectory. Each horizon is divided by the typical
+distance travelled at that horizon (21, 38, 68, 116, 172, 199 km, measured
+on the training set), so that no horizon dominates; this rule was fixed
+before any model was ranked. The leaderboard averages `ES_i` over the
+samples.
 
-Two secondary scores, derived from the same table, are shown but do not
-rank: `brier_crew`, how well your probabilities tell when the crew's typed
-destination is wrong (Brier score of P(not where the string points)), and,
-on the private set, `port_mse`, the error of the expected number of
-arrivals at each destination within 24 h, summed over the ships of each
-calendar snapshot (the port planner's view).
+It is a strictly proper score for a joint forecast: you score best, on
+average, by drawing the scenarios from the distribution you actually
+believe. A single point repeated 25 times is scored like a point error and
+loses to an honest cloud; scenarios that move independently at each
+horizon are scored worse than coherent trajectories. Why not the error of
+the best scenario (minADE), as in trajectory forecasting? Because it
+rewards spreading scenarios everywhere (starting kit, section 4).
+
+Labels that fall in a radio gap of more than 2 hours (3 %) are left out of
+the score. Shown, not ranked: the energy score in km, the short (1-4 h) and
+long (8-24 h) horizons apart, the variogram score (how well the scenarios
+link the horizons), the coverage of the central 80 % of the scenarios, the
+score on ships never seen in training, and the NLL of the optional table.
+
+**Optional: the next port and the arrival time.** Your model may also
+expose `predict_proba(data) -> (n, 82, 13)`: a probability table over the
+next stop (69 ports, 12 exits, "elsewhere") and the hours left (13 bins).
+It is scored by its negative log-likelihood (`nll_public`) and shown on the
+leaderboard; without it, the uniform table is scored. It does not rank.
 
 ## The split
 
-- **Training set**: trips that arrived before 1 November 2026 (38,264
-  trips), each cut once, uniformly over the trip.
-- **Test sets**: calendar snapshots of trips that departed from 2 November
-  to 4 December 2026 (3,203 samples, **one per ship**), later than all the
+- **Training set**: trips that arrived before 1 November 2026 (38,242
+  samples of 5,590 ships), each cut once, uniformly over the trip, with the
+  6 future positions and the next stop and arrival time.
+- **Test sets**: calendar snapshots from 2 November to 4 December 2026
+  (198 instants, 3,280 samples, **one per ship**), later than all the
   training data: you forecast the future, as in real use. One sample per
-  ship, because the start of a ship's next trip would tell where its
-  previous one ended. They are split at random **by ship** into a
-  **public** set (live leaderboard) and a **private** set.
-- **New ships**: 15 % of the ships are absent from the training set
-  on purpose. About 33 % of the test samples are by ships your model has
-  never seen; the leaderboard reports them apart (`NLL new ships`).
+  ship, because a ship's next position would tell where its previous trip
+  ended. Split at random **by ship** into a **public** set (live
+  leaderboard, 1,670) and a **private** set (1,610).
+- **New ships**: 15 % of the ships are absent from the training set on
+  purpose: a third of the test samples are by ships your model has never
+  seen; the leaderboard reports them apart.
 - Dates are removed: you get hours since departure, hour of day and day of
   week. Ships get an anonymous `ship_id`, stable across all sets.
 
-Your code is trained on the platform with **3-fold cross-validation grouped
-by ship** on the training set (`NLL (CV)`: always on ships the fold model
-never saw, each trip weighted by its duration like a snapshot). Each fold
-model predicts the test sets, and the scores are averaged over the folds.
+Your code is trained on the platform with **forward-chaining
+cross-validation**: 3 folds, each validating on a later block of days,
+training on what had arrived before, with ships held out (`ES (CV)`). Then
+it is trained once on the whole training set, and that model alone predicts
+the test sets.
 
 **Final ranking: the time capsule.** The test weeks are public AIS data,
-so a past trip can be looked up (we measured it: the last point of a test
-sample identifies the ship in almost every case). The live leaderboard is
-therefore a practice ranking. After the close, the organizers re-run the
-frozen submissions on trips sailed **after** the competition closed, with
-the same ports, classes and pipeline; that ranking is the official one
-(`docs/time_capsule.md`).
+so a past position can be looked up (we measured it: the last point of a
+test sample identifies the ship in almost every case). The live
+leaderboard is therefore a practice ranking. After the close, the
+organizers re-run the frozen submissions on ships at sea **after** the
+competition closed, with the same ports, classes and pipeline; that ranking
+is the official one (`docs/time_capsule.md`).
 
 ## What you submit
 
@@ -97,24 +111,27 @@ class Solver(CompetSolver):
     name = "submission"
 
     def get_model(self, meta):
-        # meta["classes"]: the K destinations (id, kind, name, lat, lon)
+        # meta["classes"]: the 82 destinations (id, kind, name, lat, lon,
+        #                  x_km, y_km)
         # meta["places"]: ports and anchorages found in the data
         # meta["time_edges"]: the 13 time bins (hours)
         ...
 
     def fit(self, model, train):
         # optional, default model.fit(train). `train` is an AISData:
-        # train.samples (one row per trip, targets y_port and y_hours),
-        # train.points (the observed track)
+        # train.samples (one row per sample, targets pos_x_{h}h,
+        # pos_y_{h}h, pos_ok_{h}h, y_port, y_hours), train.points (the
+        # observed track)
         ...
 ```
 
-The trained model must expose `predict(data) -> ndarray (n, K, 13)`, rows
-in the order of `data.samples`. Start from
-`benchmark/solvers/hgb_factorized.py` (the sample submission). The other
-baselines (`Crew-only`, `kNN-wake`, `GRU-joint`) show other routes.
+The trained model must expose `predict(data) -> ndarray (n, 25, 6, 2)`, in
+km, rows in the order of `data.samples`, and may expose
+`predict_proba(data) -> ndarray (n, 82, 13)`. Start from
+`benchmark/solvers/sea_lane.py` (the sample submission). The other
+baselines show other routes.
 
-Limits: one hour for the whole run (3 trainings + predictions), 5
+Limits: one hour for the whole run (4 trainings + predictions), 5
 submissions a day, no internet access needed or allowed for the data. The
 image has Python 3.12, numpy, pandas, scikit-learn, PyTorch and benchopt.
 
@@ -123,7 +140,7 @@ image has Python 3.12, numpy, pandas, scikit-learn, PyTorch and benchopt.
 ```bash
 pip install -r requirements.txt
 benchopt prepare benchmark -d Real                  # copies the data
-benchopt run benchmark --config local_config.yml    # Dummy + sample
+benchopt run benchmark --config local_config.yml    # the 6 baselines
 benchopt run benchmark --config local_config.yml -s my_submission/submission.py
 ```
 
@@ -133,20 +150,19 @@ Select your models on the CV score rather than on the public one.
 
 ## Baselines
 
-| Model | NLL (CV) | NLL (public) | new ships (public) | top-1 |
-|---|---|---|---|---|
-| `Dummy` (reads nothing) | 5.66 | 5.43 | 5.32 | 21% |
-| `Crew-only` (believes the crew) | 4.09 | 4.01 | 3.95 | 53% |
-| `kNN-wake` (track) | 3.87 | 3.48 | 3.39 | 50% |
-| `GRU-joint` (track) | 3.82 | 3.29 | 3.20 | 54% |
-| `HGB-factorized` (track + crew, sample submission) | 2.95 | 2.66 | 2.61 | 69% |
-| `Ensemble` (track + crew) | 2.93 | 2.64 | 2.59 | 70% |
+| Model | ES (CV) | ES (public) | ES (private) | km (private) | new ships (private) | 80 % coverage |
+|---|---|---|---|---|---|---|
+| `B0-static` (the ship stays) | 2.335 | 2.277 | 2.308 | 279 | 2.259 | - |
+| `B1-dead-reckoning` (straight line) | 2.010 | 2.131 | 2.125 | 363 | 2.185 | - |
+| `B2-hgb-point` (one point per horizon) | 0.759 | 0.710 | 0.684 | 96 | 0.709 | - |
+| `B3-knn-wake` (tracks of past ships here) | 0.692 | 0.634 | 0.622 | 92 | 0.610 | 0.85 |
+| `B4-port-then-track` (destination, then real tracks) | 0.728 | 0.670 | 0.650 | 80 | 0.665 | 0.87 |
+| `B5-sea-lane` (sample submission) | 0.644 | 0.566 | 0.556 | 71 | 0.568 | 0.90 |
 
-The track alone beats believing the crew, and reading both beats either by
-far: the sample submission gains 0.63 nats over the best track-only model
-and 1.35 over the crew. The ensemble is not significantly better than the
-sample (a gap of 0.02, under the ship-level noise), and the sample is
-better at telling when the crew is wrong (`brier_crew` 0.126 against 0.134):
-there is room for a better idea, not just a bigger pool. Inputs we tested
-did not help and are not shipped: the traffic around the ship, forecast
-weather, the age of the crew's last edit (`analysis/experiments/`).
+Not moving at all beats a straight line in km: ships turn, slow down and
+berth. A point forecast pays for having no spread. The kNN reads the motion
+best (the best model from 1 to 4 h), B4 knows the destination (better than
+the kNN at 16 and 24 h): the sample submission does both (the best from
+8 h), 0.104 better than B4 on the public set, 18 standard errors apart. Its scenarios are a little too wide (90 % of the
+truths in its central 80 %): there is room for a sharper and better
+model, which the energy score rewards.

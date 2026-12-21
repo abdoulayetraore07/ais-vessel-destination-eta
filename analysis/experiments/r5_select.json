@@ -1,0 +1,118 @@
+{
+ "ship_instants_moving": 78356,
+ "status_share": {
+  "trip_shorter_1h": 0.0004,
+  "no_trip": 0.1659,
+  "eligible": 0.7541,
+  "departs_in_last_7_days": 0.0419,
+  "within_15min_of_departure": 0.0101,
+  "departed_before_test_start": 0.0194,
+  "trip_longer_7d": 0.0082
+ },
+ "composition_all_moving": {
+  "n": 78356,
+  "type": {
+   "Cargo": 0.607,
+   "Tanker": 0.237,
+   "Passenger": 0.124,
+   "Other": 0.022,
+   "Undefined": 0.009
+  },
+  "sog_mean": 10.86,
+  "length_median": 140.0
+ },
+ "composition_eligible": {
+  "n": 59090,
+  "type": {
+   "Cargo": 0.658,
+   "Tanker": 0.247,
+   "Passenger": 0.067,
+   "Other": 0.018,
+   "Undefined": 0.009
+  },
+  "sog_mean": 11.02,
+  "length_median": 147.0
+ },
+ "eligible_share_by_week": {
+  "0": [
+   0.737,
+   20295
+  ],
+  "1": [
+   0.815,
+   11629
+  ],
+  "2": [
+   0.821,
+   13806
+  ],
+  "3": [
+   0.816,
+   17497
+  ],
+  "4": [
+   0.662,
+   13582
+  ],
+  "5": [
+   0.047,
+   1547
+  ]
+ },
+ "test_samples_by_week": {
+  "0": [
+   797,
+   11.9
+  ],
+  "1": [
+   538,
+   13.1
+  ],
+  "2": [
+   536,
+   14.0
+  ],
+  "3": [
+   637,
+   13.1
+  ],
+  "4": [
+   688,
+   13.1
+  ],
+  "5": [
+   7,
+   7.1
+  ]
+ },
+ "composition_no_trip": {
+  "n": 13003,
+  "type": {
+   "Passenger": 0.391,
+   "Cargo": 0.37,
+   "Tanker": 0.191,
+   "Other": 0.04,
+   "Undefined": 0.008
+  },
+  "sog_mean": 10.02,
+  "length_median": 99.0
+ },
+ "no_trip_next_event": {
+  "berth_or_anchor_place": 0.295,
+  "gate_exit": 0.282,
+  "gate_entry": 0.229,
+  "stop_unclustered": 0.169,
+  "none_before_data_end": 0.018,
+  "nogate_exit": 0.007,
+  "nogate_entry": 0.001
+ },
+ "no_trip_prev_event": {
+  "gate_entry": 0.35,
+  "berth_or_anchor_place": 0.282,
+  "gate_exit": 0.177,
+  "stop_unclustered": 0.177,
+  "nogate_entry": 0.007,
+  "none": 0.005,
+  "nogate_exit": 0.001
+ }
+}

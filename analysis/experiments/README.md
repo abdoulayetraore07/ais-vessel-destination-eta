@@ -1,6 +1,7 @@
 # Design experiments (organizer side)
 
-The scripts behind the design decisions of version 2 of the challenge. They
+The scripts behind the design decisions of the challenge (versions 2, 3
+and the Sea-Lane task). They
 need the organizer data (non-anonymized keys, the compacted AIS archive),
 so they are not runnable by participants. Paths are those of the organizer
 machine (`/home/user/data`): edit them to rerun.
@@ -25,3 +26,22 @@ within the rules (no external data inside a submission).
 
 ECMWF open data: © ECMWF, CC BY 4.0, fetched from the Google Cloud mirror
 `storage.googleapis.com/ecmwf-open-data`.
+
+## Round 5: the Sea-Lane task (positions at +1 to +24 h, 25 scenarios)
+
+Scripts in `round5/`, results in `r5_*.json`. Measured on the v3 data, with
+the models of the baselines (B4b is `B4-port-then-track`, B5c is
+`B5-sea-lane`), before the final build; the final numbers are in
+`starting_kit_assets/organizer_results.json`.
+
+| File | Question | Result | Decision |
+|---|---|---|---|
+| `r5_proj.json` | Is the local km frame accurate enough for a score in km? | Old local scaling: median 1.1 %, up to 9.6 % distance error. UTM 32N: at most 0.31 % (0.21 % at Bornholm). | **UTM 32N** (EPSG:25832). |
+| `r5_main.json`, `ES` | Is the ranking clear, public and private? Energy score, km, public / private. | B0 268 / 269, B1 353 / 364, B2 100 / 100, B3 89 / 90, B4b 79.4 / 78.6, B5c 71.3 / 72.5. | Ranking kept. |
+| `r5_main.json`, `B4b_minus_model` | Do two strong models separate? | B4b - B5c: +8.1 km public (z 10.9; 14.1 by day blocks), +6.1 private (z 6.6; 6.9). A 0.9 / 0.1 mix with a no-crew model adds nothing (B5d). | **B5 = B5c**. |
+| `r5_main.json`, `rank_on_good_labels` | Do labels interpolated across radio gaps change the ranking? | 2.9 % of the labels are in a gap of more than 2 h; masking gaps of more than 1 h or 2 h leaves the ranking and the B4b - B5 gap unchanged. | **Mask at 2 h** (`pos_ok`). |
+| `r5_main.json`, `permutation`, `VS_p05` | Does the score reward coherent trajectories? | Permuting scenarios across horizons worsens the energy score with z 20 to 30, the variogram score with z 18 to 25. | Variogram score shown on the leaderboard. |
+| `r5_main.json`, `ES_vs_M`, `seed_noise_M25` | Are 25 scenarios enough? | ES 72.1 at M = 25, 70.0 at M = 100, order kept; 20-seed SD 0.1 to 0.4 km against a gap of 6.8 to 8.7. | **M = 25**. |
+| `r5_main.json`, `coverage_central_region_by_h` | Calibration? | Central 80 % region holds the truth 85-91 % of the time (B5 a little too wide). | Coverage shown on the leaderboard. |
+| `r5_select.json` | Who is in the test? | 75.4 % of moving ship-instants are eligible; passenger share 12.4 % to 6.7 %; eligible share by week 74-82 %, then 5 % in the last week. | **Fixed**: test instants stop 7 days before the end of the data, any trip at sea is a candidate. |
+| `r5_drift.json` | Does the ranking hold over time (fit on June-July)? | Same order every month, August to December; B4b - B5c 9.2 to 9.4 km throughout. Pre-registered weighting rule (`round5/PREREG_weighting.md`): the +16/+24 h share is 0.77 > 0.75, so horizons are scaled by the typical distance travelled (max share 0.18). | **Scale = 21, 38, 68, 116, 172, 199 km** (recomputed on the full training set). |

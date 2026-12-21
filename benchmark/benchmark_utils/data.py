@@ -1,7 +1,8 @@
 """The data a submission receives, and helpers to turn it into arrays.
 
 A split (train, a CV fold, a test set) is an :class:`AISData` with two
-tables sharing the ``sample_id`` key, one sample per truncated trip:
+tables sharing the ``sample_id`` key, one sample per ship at sea at a
+cut time:
 
 - ``samples``: one row per trip and cut time. Train trips are cut once,
   uniformly over the trip; test trips are cut at calendar snapshots (random
@@ -11,14 +12,21 @@ tables sharing the ``sample_id`` key, one sample per truncated trip:
   (m, at departure when known), ``src_class`` (where the trip started: a
   port or an entry of the covered area, same ids as the destinations),
   ``elapsed_h`` (hours since departure), ``hour`` and ``weekday`` at the
-  cut, ``n_points``; in train also the targets ``y_port`` and ``y_hours``.
+  cut, ``n_points``, ``crew_dest``, ``crew_eta_h``; in train also the targets:
+  ``pos_x_{h}h``, ``pos_y_{h}h`` (km, position h hours after the cut, h in
+  ``HORIZONS_H``; frozen at the arrival point once arrived),
+  ``pos_ok_{h}h`` (False in a radio gap of more than 2 h: not scored),
+  and ``y_port``, ``y_hours`` (next stop and hours left, the targets of the
+  optional table).
 - ``points``: the observed track up to the cut, oldest first, every 10 min
   over the last 6 h and every 30 min before (at most 96 points). Columns:
-  ``sample_id``, ``dt_h`` (hours before the cut, <= 0), ``lat``, ``lon``,
+  ``sample_id``, ``dt_h`` (hours before the cut, <= 0), ``x_km``,
+  ``y_km`` (UTM 32N in km, minus 500 and 6200), ``lat``, ``lon``,
   ``sog`` (knots), ``cog``, ``heading`` (degrees), ``nav`` (status code).
 
 ``meta`` (given to ``get_model``) holds ``classes`` (destination table:
-``class_id``, ``kind`` in port / exit / other, ``name``, ``lat``, ``lon``),
+``class_id``, ``kind`` in berth / gate / other, ``name``, ``lat``,
+``lon``, ``x_km``, ``y_km``),
 ``places`` (the ports and anchorages found in the data) and
 ``time_edges``.
 """
@@ -51,7 +59,8 @@ class AISData:
         return AISData(s, p.reset_index(drop=True))
 
     def drop_targets(self):
-        cols = [c for c in ("y_port", "y_hours") if c in self.samples]
+        cols = [c for c in self.samples
+                if c in ("y_port", "y_hours") or c.startswith("pos_")]
         return AISData(self.samples.drop(columns=cols), self.points)
 
     # ---- helpers -----------------------------------------------------------

@@ -1,13 +1,13 @@
 version: 2
-title: "Port Oracle: probabilistic destination and arrival of ships"
+title: "Port Oracle: where will this ship be in 24 hours?"
 description: >
-  A commercial ship is caught in the middle of a trip in Danish waters: from
-  its AIS track so far and the destination and ETA its crew typed, predict
-  jointly where it will stop next (one of the
-  ports of the area, or the exit of the covered area it will leave by) and
-  when, as a probability table over destinations x 13 time bins. Scored by
-  the negative log-likelihood of what really happened. Data: six months of
-  AIS reports of the Danish Maritime Authority.
+  A commercial ship is caught at sea in Danish waters: from its AIS track so
+  far and the destination and ETA its crew typed, give 25 scenarios of where
+  it will be 1, 2, 4, 8, 16 and 24 hours later. Scored by the energy score of
+  the scenarios against the positions it really reached (a strictly proper
+  score for a cloud of trajectories). Optional: the joint table of its next
+  stop x time to arrival. Data: six months of AIS reports of the Danish
+  Maritime Authority.
 image: logo.png
 registration_auto_approve: False
 
@@ -35,8 +35,9 @@ tasks:
     name: Port Oracle
     description: >
       The ingestion program runs the benchopt benchmark on your submission
-      (training on the platform, 3 folds grouped by ship); scoring parses the
-      results and scores the hidden private test set.
+      (training on the platform: 3 forward-chaining folds, then one fit on
+      the whole training set); scoring parses the results and scores the
+      hidden private test set.
     input_data: main_phase/input_data/
     reference_data: main_phase/reference_data/
     ingestion_program: ingestion_program/
@@ -66,60 +67,74 @@ phases:
     tasks:
       - 0
 
-# Column keys are those of scores.json (scoring program), averaged over the
-# 3 CV folds. Lower NLL is better. Titles <= 36 characters.
+# Column keys are those of scores.json (scoring program). Lower is better
+# except Coverage 80 %, which should be close to 0.80 (shown for
+# information, sorted ascending). Titles <= 36 characters.
 leaderboards:
   - title: Results
     key: main
     columns:
-      - title: NLL (public)
-        key: nll_public
+      - title: Score (public)
+        key: es_public
         index: 0
         sorting: asc
-      - title: NLL (private)
-        key: nll_private
+      - title: Score (private)
+        key: es_private
         index: 1
         sorting: asc
         hidden: True
-      - title: Where (public)
-        key: where_public
+      - title: Energy score km (public)
+        key: es_km_public
         index: 2
         sorting: asc
-      - title: When (public)
-        key: when_public
+      - title: Short 1-4 h (public)
+        key: es_short_public
         index: 3
         sorting: asc
-      - title: NLL new ships (public)
-        key: nll_public_B
+      - title: Long 8-24 h (public)
+        key: es_long_public
         index: 4
         sorting: asc
-      - title: Top-1 destination (public)
-        key: top1_public
+      - title: New ships (public)
+        key: es_public_B
         index: 5
-        sorting: desc
-      - title: Crew-wrong Brier (public)
-        key: brier_crew_public
+        sorting: asc
+      - title: Coverage 80 % (public)
+        key: cover80_public
         index: 6
         sorting: asc
-      - title: NLL (CV)
-        key: nll_cv
+      - title: Variogram (public)
+        key: vs_public
         index: 7
         sorting: asc
-      - title: NLL new ships (private)
-        key: nll_private_B
+      - title: Score (CV)
+        key: es_cv
         index: 8
         sorting: asc
-        hidden: True
-      - title: Port counts MSE (private)
-        key: port_mse_private
+      - title: Port x time NLL (public)
+        key: nll_public
         index: 9
+        sorting: asc
+      - title: Energy score km (private)
+        key: es_km_private
+        index: 10
+        sorting: asc
+        hidden: True
+      - title: New ships (private)
+        key: es_private_B
+        index: 11
+        sorting: asc
+        hidden: True
+      - title: Port x time NLL (private)
+        key: nll_private
+        index: 12
         sorting: asc
         hidden: True
       - title: Train time (s)
         key: train_time
-        index: 10
+        index: 13
         sorting: asc
       - title: Duration (s)
         key: duration
-        index: 11
+        index: 14
         sorting: asc

@@ -3,8 +3,9 @@
     python organizer_report.py WORK SRC DATA_HOME COMPACT RESULTS OUT_JSON
 
 RESULTS: a benchopt results parquet of the baselines on the Real dataset
-(all solvers, 3 repetitions), scored here against the private labels with
-the scoring program's logic, per solver.
+(all solvers, 3 CV folds + the whole-training-set run), scored here against
+the private labels with the scoring program's logic, per solver. Also
+gathers the round-5 checks of the Sea-Lane design (``experiments/r5_*.json``).
 """
 
 import glob
@@ -17,7 +18,8 @@ import pandas as pd
 
 WORK, SRC, HOME, COMPACT, RESULTS, OUT = map(Path, sys.argv[1:7])
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "benchmark"))
-from benchmark_utils.metric import NAME, all_scores  # noqa: E402
+from benchmark_utils.metric import (NAME, N_BINS, port_scores,  # noqa: E402
+                                    track_scores)
 
 
 def data_stats():
@@ -39,11 +41,15 @@ def data_stats():
 def leakage():
     ktr = pd.read_parquet(WORK / "keys_train.parquet")
     kte = pd.read_parquet(WORK / "keys_test.parquet")
-    gap = (kte.t_dep.min() - ktr.t_arr.max()) / 3600
+    gap = (kte.t_cut.min() - ktr.t_arr.max()) / 3600
+    both = kte.merge(ktr, on="imo", suffixes=("", "_tr"))
+    overlap = int(((both.t_dep < both.t_arr_tr)
+                   & (both.t_arr > both.t_dep_tr)).sum())
     return {
-        "hours between last training arrival and first test departure": round(
+        "hours between last training arrival and first test cut": round(
             float(gap), 1
         ),
+        "test trips overlapping a training trip of the same ship": overlap,
         "trips shared by train and test": int(
             len(set(zip(ktr.imo, ktr.t_dep)) & set(zip(kte.imo, kte.t_dep)))
         ),
@@ -68,6 +74,13 @@ def leakage():
     }
 
 
+def _array(v):
+    a = np.asarray(v)
+    while a.dtype == object:
+        a = np.stack([_array(x) for x in a])
+    return a.astype(np.float64)
+
+
 def baselines():
     from benchopt.results import read_results
 
@@ -75,22 +88,34 @@ def baselines():
     ref = pd.read_parquet(HOME / "reference" / "private.parquet")
     out = {}
     for solver, g in df.groupby("solver_name"):
-        rows = []
-        for _, r in g.iterrows():
-            P = np.asarray(r["objective_private_pred"])
-            res = all_scores(ref, P, "private")
-            for reg in ("A", "B"):
-                m = (ref.region == reg).to_numpy()
-                res[f"{NAME}_private_{reg}"] = all_scores(ref[m], P[m], "x")[
-                    f"{NAME}_x"
-                ]
-            rows.append(res)
-        sc = pd.DataFrame(rows).mean().to_dict()
-        num = g.select_dtypes("number").filter(regex="^objective_").mean()
-        sc.update({k.removeprefix("objective_"): v for k, v in num.items()})
+        full = g["objective_full_fit"] == 1
+        row = g[full].iloc[-1]
+        X = _array(row["objective_private_pred"])
+        sc = track_scores(ref, X, "private")
+        key = "objective_private_proba"
+        if key in row and isinstance(row[key], (list, np.ndarray)):
+            P = _array(row[key])
+        else:
+            P = np.ones((len(ref), 82, N_BINS))
+        sc.update(port_scores(ref, P, "private"))
+        for reg in ("A", "B"):
+            m = (ref.region == reg).to_numpy()
+            sc[f"{NAME}_private_{reg}"] = track_scores(
+                ref[m].reset_index(drop=True), X[m], "x")[f"{NAME}_x"]
+        cv = g[~full].select_dtypes("number").filter(regex="_cv$").mean()
+        pub = g[full].select_dtypes("number").filter(regex="_public").iloc[-1]
+        sc.update({k.removeprefix("objective_"): v for k, v in cv.items()})
+        sc.update({k.removeprefix("objective_"): v for k, v in pub.items()})
         sc["train_time"] = float(g["time"].mean())
+        sc["has_table"] = float(isinstance(row.get(key), (list, np.ndarray)))
         out[solver] = {k: float(v) for k, v in sc.items()}
     return out
+
+
+def checks():
+    d = Path(__file__).resolve().parent / "experiments"
+    return {f.stem: json.loads(f.read_text())
+            for f in sorted(d.glob("r5_*.json"))}
 
 
 def main():
@@ -108,6 +133,7 @@ def main():
         baselines=baselines(),
         audit=json.loads((Path(__file__).resolve().parent / "experiments"
                           / "audit_v3.json").read_text()),
+        checks=checks(),
     )
     OUT.write_text(json.dumps(res, indent=1))
     print(json.dumps(res, indent=1)[:3000])

@@ -107,7 +107,87 @@ def points_for(samples):
                 .alias("nav"),
             )
         )
-    return pl.concat(out).sort("sample_id", "dt_h")
+    pts = pl.concat(out).sort("sample_id", "dt_h")
+    x, y = to_km(pts["lat"].to_numpy(), pts["lon"].to_numpy())
+    return pts.with_columns(pl.Series("x_km", x, pl.Float32),
+                            pl.Series("y_km", y, pl.Float32))
+
+
+# Sea-Lane targets: the position at min(t_cut + h, t_arr) for these
+# horizons (hours): after the arrival (berth stop or exit of the covered
+# area) the position stays at the arrival point. Linear interpolation
+# between the two reports around the target time; a label framed by a
+# reception gap longer than LABEL_MAX_GAP_S is flagged (``pos_ok_*`` False)
+# and left out of the score (measured on the v3 test: 2.9 % of the labels,
+# the ranking of the baselines is the same with or without them).
+HORIZONS_H = (1, 2, 4, 8, 16, 24)
+LABEL_MAX_GAP_S = 2 * 3600
+# Planar coordinates in km: UTM zone 32N (EPSG:25832) minus a fixed offset.
+# Distances within 0.31 % of the WGS84 geodesic over the whole area
+# (0.21 % at Bornholm); the plain lat/lon scaling used before was off by
+# 1.1 % (median) to 9.6 %.
+UTM_EPSG, X0_KM, Y0_KM = 25832, 500.0, 6200.0
+
+
+def to_km(lat, lon):
+    from pyproj import Transformer
+    tr = Transformer.from_crs("EPSG:4326", f"EPSG:{UTM_EPSG}",
+                              always_xy=True)
+    e, n = tr.transform(np.asarray(lon, float), np.asarray(lat, float))
+    return e / 1000 - X0_KM, n / 1000 - Y0_KM
+
+
+def targets_for(samples):
+    """Per sample, the position at each horizon (x/y km) and its flag."""
+    hs = list(HORIZONS_H)
+    q = pl.concat([
+        samples.select("sample_id", "mmsi", "t_cut", "t_arr").with_columns(
+            pl.lit(h).alias("h"),
+            pl.min_horizontal(pl.col("t_cut") + h * 3600,
+                              pl.col("t_arr")).alias("tq"))
+        for h in hs])
+    out = []
+    for b in range(NB):
+        qq = q.filter((pl.col("mmsi") % NB) == b).sort("mmsi", "tq")
+        if qq.height == 0:
+            continue
+        pos = (pl.read_parquet(WORK / "pos_comm" / f"b{b}.parquet",
+                               columns=["mmsi", "ts", "lat", "lon"])
+               .with_columns(pl.col("ts").dt.epoch("s").alias("t"))
+               .select("mmsi", "t", "lat", "lon").sort("mmsi", "t"))
+        bw = qq.join_asof(pos.rename({"t": "tb", "lat": "la0", "lon": "lo0"}),
+                          left_on="tq", right_on="tb", by="mmsi",
+                          strategy="backward")
+        fw = qq.join_asof(pos.rename({"t": "tf", "lat": "la1", "lon": "lo1"}),
+                          left_on="tq", right_on="tf", by="mmsi",
+                          strategy="forward")
+        out.append(bw.join(fw.select("sample_id", "h", "tf", "la1", "lo1"),
+                           on=["sample_id", "h"]))
+    j = pl.concat(out).with_columns(
+        pl.col("tf").fill_null(pl.col("tb")),
+        pl.col("la1").fill_null(pl.col("la0")),
+        pl.col("lo1").fill_null(pl.col("lo0")))
+    a = (pl.when(pl.col("tf") == pl.col("tb")).then(0.0)
+         .otherwise((pl.col("tq") - pl.col("tb"))
+                    / (pl.col("tf") - pl.col("tb"))))
+    j = j.with_columns(a.alias("a")).with_columns(
+        (pl.col("la0") + pl.col("a") * (pl.col("la1") - pl.col("la0")))
+        .alias("lat"),
+        (pl.col("lo0") + pl.col("a") * (pl.col("lo1") - pl.col("lo0")))
+        .alias("lon"),
+        ((pl.col("tf") - pl.col("tb")) <= LABEL_MAX_GAP_S).alias("ok"))
+    x, y = to_km(j["lat"].to_numpy(), j["lon"].to_numpy())
+    j = j.with_columns(pl.Series("x", x, pl.Float32),
+                       pl.Series("y", y, pl.Float32))
+    wide = j.pivot(on="h", index="sample_id", values=["x", "y", "ok"])
+    ren = {}
+    for h in hs:
+        for c, pre in (("x", "pos_x"), ("y", "pos_y"), ("ok", "pos_ok")):
+            ren[f"{c}_{h}"] = f"{pre}_{h}h"
+    wide = wide.rename(ren)
+    order = [f"{pre}_{h}h" for pre in ("pos_x", "pos_y", "pos_ok")
+             for h in hs]
+    return wide.select("sample_id", *order)
 
 
 def crew_reference(samples):
@@ -198,14 +278,17 @@ def main():
             "crew_dest",
             "crew_eta_h",
         ]
-        lab_cols = ["sample_id", "y_port", "y_hours"]
+        tg = targets_for(s)
+        s = s.join(tg, on="sample_id", how="inner")
+        pos_cols = tg.columns[1:]
+        lab_cols = ["sample_id", "y_port", "y_hours", *pos_cols]
         if split == "train":
             # cv_day: day of the cut since the start of the training period,
             # for the forward-chaining CV (training samples only)
             s = s.with_columns(
                 ((pl.col("t_cut") - pl.col("t_cut").min()) // 86400)
                 .cast(pl.Int32).alias("cv_day"))
-            cols = public_cols + ["cv_day", "y_port", "y_hours"]
+            cols = public_cols + ["cv_day", "y_port", "y_hours", *pos_cols]
             s.select(cols).write_parquet(
                 OUT / split / "samples.parquet"
             )
@@ -244,6 +327,15 @@ def main():
         print(split, s.height, pts.height, flush=True)
     if not os.environ.get("AIS_CAPSULE"):
         name_classes(classes)
+        # planar coordinates of the destinations and places, for the
+        # participants (same km frame as the points and the targets)
+        for f in ("classes.parquet", "places_raw.parquet"):
+            t = pl.read_parquet(OUT / f).drop("x_km", "y_km", strict=False)
+            x, y = to_km(t["lat"].fill_null(np.nan).to_numpy(),
+                         t["lon"].fill_null(np.nan).to_numpy())
+            t.with_columns(pl.Series("x_km", x, pl.Float32),
+                           pl.Series("y_km", y, pl.Float32)).write_parquet(
+                OUT / f)
 
 
 def norm_dest(e):

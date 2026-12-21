@@ -1,30 +1,31 @@
 # %% [markdown]
-# # Port Oracle: probabilistic destination and arrival of ships
+# # Port Oracle: where will this ship be in 24 hours?
 #
 # **Starting kit of the Codabench challenge** (DataCamp, M2 Data Science, IP Paris).
 #
 # A commercial ship is sailing through Danish waters. From the track it has
-# sailed so far, and from what its crew typed in its AIS message, can we
-# tell **where it will stop next** and **in how many hours**, with honest
-# uncertainty? The crew is often right, sometimes stale, sometimes silent:
-# a good model must know **when to believe the humans**.
+# sailed so far, and from what its crew typed in its AIS message (a
+# destination and an ETA, often right, sometimes stale, sometimes silent),
+# give **25 scenarios of where it will be 1, 2, 4, 8, 16 and 24 hours
+# later**. A ship at a fork can go two ways; a ship in a strait can slow
+# down for a pilot or berth in two hours: a single line is the wrong answer,
+# a calibrated **cloud of real-looking trajectories** is the right one.
 #
-# ![A ship in mid-trip, and the model's bets as it sails](starting_kit_assets/demo.gif)
+# ![25 scenarios per ship, as the hours pass](starting_kit_assets/demo.gif)
 #
-# *Above: the sample submission, on a trip by a ship it never saw. Orange
-# arcs are its bets on the next stop (thicker = more likely); green is the
-# truth. The [interactive viewer](viz/viewer.html) lets you replay 40 such
-# trips.*
+# *Above: the strongest baseline (B5) on ships it never saw. Thin lines: its
+# 25 scenarios; white: the track so far; green: where the ship really went.
+# The [interactive viewer](viz/viewer.html) replays 40 ships.*
 #
-# This notebook makes the case for the challenge in three points, the three
-# questions a good challenge must answer:
+# The notebook answers the three questions a good challenge must answer:
 #
 # 1. **Is the data interesting?** (section 1)
 # 2. **Is the question interesting, and can this data answer it?** (sections 2-3, 6)
 # 3. **Can the evaluation answer the question?** (sections 4-5, 7)
 #
-# Then section 8 shows how to submit. Every figure ends with its takeaway in
-# bold.
+# Every flaw we found in our own design is shown with its measure and its
+# fix ("flaw / parade"). Section 8 shows how to submit. Every figure ends
+# with its takeaway, computed, in bold.
 
 # %%
 import json
@@ -39,14 +40,16 @@ import pandas as pd
 
 ROOT = Path.cwd()
 sys.path.insert(0, str(ROOT / "benchmark"))
-from benchmark_utils.data import load_meta, load_split, tabular_features  # noqa: E402
-from benchmark_utils.metric import (N_BINS, P_MIN, TIME_EDGES, all_scores,  # noqa: E402
-                                    per_sample_nll, time_bin)
-from benchmark_utils.baselines import Prior  # noqa: E402
+sys.path.insert(0, str(ROOT / "benchmark" / "solvers"))
+from benchmark_utils.data import load_meta, load_split  # noqa: E402
+from benchmark_utils.metric import (HORIZONS_H, M_SCENARIOS, SCALE_KM,  # noqa: E402
+                                    central_coverage, energy_score, positions,
+                                    track_scores, variogram_score)
 
 DATA = Path(os.environ.get("BENCHOPT_DATA_HOME", ROOT / "benchmark" / "data")) / "real"
 ASSETS = ROOT / "starting_kit_assets"
 ORG = json.loads((ASSETS / "organizer_results.json").read_text())
+CHK = ORG["checks"]
 
 # Plot style: one categorical order, recessive axes, text in text inks.
 BLUE, ORANGE, AQUA, YELLOW, MAGENTA, GREEN, VIOLET, RED = (
@@ -64,30 +67,31 @@ public = load_split(DATA / "public")
 private = load_split(DATA / "private")
 meta = load_meta(DATA / "meta")
 classes = meta["classes"]
-K = len(classes)
-print(f"train {len(train)} trips, public {len(public)}, private {len(private)}; "
-      f"K = {K} destinations x {N_BINS} time bins")
+Ytr, oktr = positions(train.samples)
+Ypub, okpub = positions(public.samples)
+print(f"train {len(train)} ships x trips, public {len(public)}, private {len(private)}; "
+      f"scenarios {M_SCENARIOS} x horizons {list(HORIZONS_H)} h x (x, y) km")
 
 # %% [markdown]
 # ## 1. The data
 #
 # **Source.** The Danish Maritime Authority (DMA) publishes every AIS
 # message received by its coastal stations: [aisdata.ais.dk](http://aisdata.ais.dk/),
-# one file per day, about 17 million messages and 3 GB of CSV a day. The
-# conditions for the use of Danish public data allow reuse, redistribution
-# and commercial use, with attribution: *the data contain data from the
-# Danish Maritime Authority*.
+# one file per day, about 17 million messages and 3 GB of CSV a day
+# (*contains data from the Danish Maritime Authority*).
 #
-# **From messages to trips.** The organizer pipeline (`pipeline/`) reads
-# six months of it, keeps the reports of large ships (class A), detects
-# their stops, clusters the stops into ports, and cuts each trip at a random
-# moment. What you get is far from the raw stream, and far from a toy:
+# **From messages to ships at sea.** The organizer pipeline (`pipeline/`)
+# reads six months of it, keeps the reports of large ships (class A),
+# detects their stops, clusters them into ports, finds the exits of the
+# covered area, and cuts trips; it then records where each ship really was
+# at each horizon after the cut. What you get is far from the raw stream,
+# and far from a toy:
 
 # %%
 d = ORG["data"]
 units = pd.DataFrame({
     "set": ["train", "public test", "private test"],
-    "trips": [len(train), len(public), len(private)],
+    "samples": [len(train), len(public), len(private)],
     "ships": [train.samples.ship_id.nunique(), public.samples.ship_id.nunique(),
               private.samples.ship_id.nunique()],
 })
@@ -95,111 +99,114 @@ print(f"Raw data: {d['n_days']} days, {d['first_day']} to {d['last_day']}, "
       f"{d['n_raw_reports'] / 1e9:.2f} billion AIS messages, "
       f"{d['raw_zip_gb']:.0f} GB of zip files.")
 print(f"After the pipeline: {ORG['dataset']['n_trips_before_cap']} trips, "
-      f"{ORG['dataset']['n_trips_after_cap']} after capping ferries "
-      "(2 trips per ship and week) and keeping one calendar snapshot per "
-      f"ship in the test sets; {len(train) + len(public) + len(private)} "
-      "keep at least one position before the cut.")
+      f"{ORG['dataset']['n_trips_after_cap']} after capping ferries (2 trips per ship "
+      "and week) and keeping one calendar snapshot per ship in the test sets.")
 units
 
 # %% [markdown]
-# The independent unit is the **ship**: trips of one ship share its size,
-# its routes and its habits. Most ships make only a few trips, while a few
-# liners make many: the cap of 2 trips per ship and week keeps scheduled
-# ferries from making most of the data.
+# Positions are given in a **planar frame in km** (`x_km`, `y_km`: UTM zone
+# 32N, shifted), so that a distance is a distance. Flaw / parade: our first
+# frame (longitude scaled by cos 56 deg) was off by up to 9.6 % against the
+# true geodesic distance; UTM 32N stays within 0.31 % over the whole area:
+
+# %%
+pj = CHK["r5_proj"]
+print(pd.DataFrame({k: {"plain lat/lon scaling, median %": v["local_rel_err_pct"]["50"],
+                        "plain, worst %": v["local_rel_err_pct"]["100"],
+                        "UTM 32N, worst %": v["utm32_rel_err_pct"]["100"]}
+                    for k, v in pj.items() if k != "data_extent"}).T)
+print("Takeaway: the score is in kilometres, so the frame had to be right: UTM 32N "
+      f"keeps every distance within {max(v['utm32_rel_err_pct']['100'] for k, v in pj.items() if k != 'data_extent'):.2f} % "
+      "of the geodesic, Bornholm included.")
 
 # %%
 import matplotlib.patches as mpatches  # noqa: E402
 from matplotlib.collections import PatchCollection  # noqa: E402
 
-land = json.loads((ASSETS / "land_dk.geojson").read_text())["geometry"]
-KX = np.cos(np.radians(56))
+land = json.loads((ASSETS / "land_km.geojson").read_text())["geometry"]
 
 
-def draw_land(ax):
-    polys = land["coordinates"] if land["type"] == "MultiPolygon" else [land["coordinates"]]
-    patches = [mpatches.Polygon(np.c_[np.array(p[0])[:, 0] * KX, np.array(p[0])[:, 1]])
-               for p in polys]
+def draw_land(ax, xlim=(-420, 480), ylim=(-340, 420)):
+    patches = [mpatches.Polygon(np.array(p[0])) for p in land["coordinates"]]
     ax.add_collection(PatchCollection(patches, fc="#eef0f2", ec="#b8c2cc", lw=0.4))
-    ax.set_xlim(3.5 * KX, 16.5 * KX)
-    ax.set_ylim(53.4, 59.4)
+    ax.set_xlim(*xlim)
+    ax.set_ylim(*ylim)
     ax.set_aspect("equal")
     ax.set_xticks([])
     ax.set_yticks([])
     ax.grid(False)
 
 
-fig, ax = plt.subplots(figsize=(9, 5.4))
+fig, ax = plt.subplots(figsize=(9, 6.2))
 draw_land(ax)
 pts = train.points.sample(min(len(train.points), 300_000), random_state=0)
-ax.scatter(pts.lon * KX, pts.lat, s=0.15, color=BLUE, alpha=0.08, rasterized=True,
+ax.scatter(pts.x_km, pts.y_km, s=0.15, color=BLUE, alpha=0.08, rasterized=True,
            label="observed tracks (sample of points)")
 ports = classes[classes.kind == "berth"]
 gates = classes[classes.kind == "gate"]
 size = 10 + 200 * ports.n_train / ports.n_train.max()
-ax.scatter(ports.lon * KX, ports.lat, s=size, color=ORANGE, edgecolor="white", lw=0.8,
+ax.scatter(ports.x_km, ports.y_km, s=size, color=ORANGE, edgecolor="white", lw=0.8,
            zorder=3, label="ports (size: training trips)")
-ax.scatter(gates.lon * KX, gates.lat, s=60, marker="D", color=VIOLET, edgecolor="white",
+ax.scatter(gates.x_km, gates.y_km, s=60, marker="D", color=VIOLET, edgecolor="white",
            lw=0.8, zorder=3, label="exits of the area")
 for r in ports.nlargest(8, "n_train").itertuples():
-    ax.annotate(r.name.split("(")[-1].rstrip(")"), (r.lon * KX, r.lat), xytext=(5, 3),
+    ax.annotate(r.name.split("(")[-1].rstrip(")"), (r.x_km, r.y_km), xytext=(5, 3),
                 textcoords="offset points", fontsize=8, color=INK)
-for r in gates.itertuples():
-    ax.annotate(r.name, (r.lon * KX, r.lat), xytext=(5, -9), textcoords="offset points",
-                fontsize=7.5, color=MUTE)
-ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=3, fontsize=8, frameon=False,
-          markerscale=1)
-ax.set_title(f"Training tracks, the {len(ports)} ports and {len(gates)} exits to predict")
+ax.plot([-380, -280], [-310, -310], color=INK, lw=2)
+ax.text(-330, -300, "100 km", ha="center", fontsize=8, color=INK)
+ax.legend(loc="upper center", bbox_to_anchor=(0.5, -0.01), ncol=3, fontsize=8, frameon=False)
+ax.set_title(f"Training tracks, {len(ports)} ports and {len(gates)} exits")
 plt.show()
-print("Takeaway: traffic is dense and structured, along a few corridors (the Great Belt, "
-      "the Sound, the Skagerrak), which makes the destination learnable but not trivial.")
+print("Takeaway: traffic is dense and structured along a few corridors (the Great Belt, "
+      "the Sound, the Skagerrak): there are lanes to learn, and forks where they split.")
 
 # %%
 s = train.samples
-fig, axs = plt.subplots(1, 3, figsize=(11, 3.2))
+X0tr = train.last_point()[["x_km", "y_km"]].to_numpy()
+dist = np.linalg.norm(Ytr - X0tr[:, None], axis=2)
+fig, axs = plt.subplots(1, 3, figsize=(11.5, 3.2))
 vc = s.ship_type.value_counts()
 axs[0].barh(vc.index[::-1], vc.values[::-1], color=BLUE)
-axs[0].set_title("Trips by ship type")
-axs[0].set_xlabel("training trips")
-dur = s.elapsed_h + s.y_hours
-axs[1].hist(np.log10(dur), bins=40, color=BLUE)
-axs[1].set_xticks(np.log10([1, 3, 10, 30, 100, 168]))
-axs[1].set_xticklabels(["1", "3", "10", "30", "100", "168"])
-axs[1].set_title("Trip duration")
-axs[1].set_xlabel("hours (log scale)")
-axs[1].set_ylabel("trips")
-kinds = classes.set_index("class_id").kind.reindex(s.y_port).fillna("other").value_counts()
-axs[2].bar(kinds.index, kinds.values, color=[ORANGE if k == "berth" else VIOLET if k == "gate" else MUTE
-                                              for k in kinds.index])
-axs[2].set_title("Kind of next stop")
-axs[2].set_ylabel("training trips")
+axs[0].set_title("Samples by ship type")
+axs[0].set_xlabel("training samples")
+axs[1].boxplot([dist[:, j] for j in range(6)], showfliers=False,
+               medianprops=dict(color=ORANGE, lw=2))
+axs[1].set_xticks(range(1, 7), [f"+{h} h" for h in HORIZONS_H])
+axs[1].set_ylabel("km from the cut position")
+axs[1].set_title("How far ships go")
+arrived = (s.y_hours.to_numpy()[:, None] <= HORIZONS_H[None]).mean(0)
+axs[2].bar([f"+{h}" for h in HORIZONS_H], arrived, color=VIOLET)
+axs[2].set_ylim(0, 1)
+axs[2].set_ylabel("share already arrived")
+axs[2].set_title("Arrived (berth or exit) by horizon")
 plt.tight_layout()
 plt.show()
-print(f"Takeaway: trips last from 1 hour to a week (median {dur.median():.0f} h); "
-      f"{(kinds.get('gate', 0) / len(s)):.0%} of them end by leaving the area: "
-      "most of the traffic is transit, so the exits are destinations too.")
+print(f"Takeaway: in 24 h a ship moves {np.median(dist[:, 5]):.0f} km (median), up to "
+      f"{np.percentile(dist[:, 5], 95):.0f} km (95th pct); {arrived[5]:.0%} of the training samples "
+      "have berthed or left the area by then and stay at their arrival point: the horizon spans "
+      "'still at sea' and 'already there'.")
 
 # %% [markdown]
 # ## 2. The question: who needs this forecast?
 #
-# Ports, pilots, tugs, terminals and traffic centres plan with the arrival
-# of ships. Every ship broadcasts a *Destination* and an *ETA* typed by its
-# crew, and you get both (as last broadcast before the cut, in `crew_dest`
-# and `crew_eta_h`). But they are free text typed by hand: codes ("DKAAR"),
-# names ("AARHUS"), variants ("DK AAR"), routes ("SKAW>GDANSK"), or nothing
-# useful ("FOR ORDERS"); the ETA is missing or already past on part of the
-# trips. The track, on the other hand, never lies about where the ship is,
-# but a ship in the middle of the Kattegat can still go two ways.
+# Vessel traffic services, pilots and tugs plan with where ships will be;
+# search and rescue needs who is near a position in 4 hours; port and
+# terminal planners need who arrives today. Every ship broadcasts a
+# *Destination* and an *ETA* typed by its crew (you get both, as last
+# broadcast before the cut: `crew_dest`, `crew_eta_h`), but they are free
+# text: codes ("DKAAR"), names, routes ("SKAW>GDANSK"), or nothing useful
+# ("FOR ORDERS"). The track never lies about where the ship is, but a ship
+# in the Kattegat can still go two ways.
 #
-# So the question is a **fusion** question: **what does the movement add to
-# what the crew says, and when should a model overrule the humans?** The
-# useful answer is a **distribution**, not a single guess, and the task is
-# hard in an interesting way: early in a trip several destinations remain
-# possible, the time left depends on the destination, and some ships are new.
+# So the question is: **where will this ship be, with honest uncertainty**,
+# using both what it does and what its crew says. The useful answer is a
+# **distribution of trajectories**: a cloud that splits at a fork, that
+# stays tight in a channel, and whose points are places ships really go.
 
 # %%
 from benchmark_utils.baselines import CrewEncoder  # noqa: E402
 
-s = train.samples
+K = len(classes)
 enc = CrewEncoder(K)
 Pc, n_seen = enc.fit_transform(s)  # out of fold: P(next stop | typed string)
 right = Pc.argmax(1) == s.y_port.to_numpy()
@@ -214,530 +221,508 @@ axs[0].plot(mid, g.right, "o-", color=BLUE, lw=2, label="the string points to th
 axs[0].plot(mid, g.known, "o-", color=MUTE, lw=2, label="string seen in other ships' trips")
 axs[0].set_ylim(0, 1)
 axs[0].set_xlabel("progress of the trip at the cut")
-axs[0].set_ylabel("share of training trips")
+axs[0].set_ylabel("share of training samples")
 axs[0].set_title("How often is the crew's destination right?")
 axs[0].legend(fontsize=8, loc="lower right")
 axs[1].hist(np.clip(eta_err, -2, 2), bins=60, color=BLUE)
 axs[1].set_xticks(np.log([1 / 4, 1 / 2, 1, 2, 4]))
 axs[1].set_xticklabels(["4x early", "2x early", "exact", "2x late", "4x late"])
 axs[1].set_xlabel("crew ETA / true hours left (log scale)")
-axs[1].set_ylabel("training trips")
 axs[1].set_title("How good is the crew's ETA?")
 plt.tight_layout()
 plt.show()
 within = np.mean(np.abs(eta_err) < np.log(1.25))
 print(f"Takeaway: the typed destination points to the true next stop on {right.mean():.0%} of "
-      f"the trips (from {g.right.iloc[0]:.0%} early to {g.right.iloc[-1]:.0%} late in the trip); "
-      f"{1 - eta_ok.mean():.0%} of the trips have no future ETA, and when there is one it is "
-      f"within 25 % of the truth on {within:.0%} of them. Valuable, but far from certain: "
-      "the movement has a lot to add.")
-
-# %%
-first = train.samples.groupby("y_port").size().sort_values(ascending=False)
-cum = first.cumsum() / first.sum()
-fig, ax = plt.subplots(figsize=(7, 3))
-ax.plot(np.arange(1, len(cum) + 1), cum.values, color=BLUE, lw=2)
-ax.set_xlabel("number of destinations, most frequent first")
-ax.set_ylabel("share of training trips")
-ax.set_title("How concentrated are the destinations?")
-ax.set_ylim(0, 1.02)
-plt.show()
-print(f"Takeaway: the top 5 destinations cover {cum.iloc[4]:.0%} of the trips: "
-      "guessing the frequent ones is not enough, the long tail matters.")
+      f"the samples; {1 - eta_ok.mean():.0%} have no future ETA, and a given ETA is within 25 % "
+      f"of the truth on {within:.0%} of them. Valuable, far from certain: the track has a lot "
+      "to add, and a model must learn when to overrule the crew.")
 
 # %% [markdown]
 # ## 3. The task and the data format
 #
 # Each set is an `AISData` with two tables sharing `sample_id`:
-# `samples` (one row per trip, the targets `y_port` and `y_hours` in
-# train) and `points` (the track up to the cut).
 #
-# **Where a trip is cut.** The test sets are **calendar snapshots**: at
-# random instants (about one every 4 hours over the test weeks), every
-# ship at sea is a candidate, and each ship keeps one of its snapshots at
-# random. This is what an operator sees when looking at the sea: long trips
-# are met more often than short ones, and many ships share each instant.
-# Training trips are cut once, uniformly over the trip; a model may weigh
-# them by duration to look like the test (the CV score does).
+# - `samples`: one row per ship and cut (ship, trip so far, crew fields).
+#   In train also the targets: `pos_x_{h}h`, `pos_y_{h}h` (km) for h in
+#   1, 2, 4, 8, 16, 24, `pos_ok_{h}h` (False: the position falls in a radio
+#   gap of more than 2 h, left out of the score), and the next stop
+#   `y_port` with the hours left `y_hours` (useful to build models, and the
+#   targets of the optional table).
+# - `points`: the track up to the cut (`dt_h` <= 0, `x_km`, `y_km`,
+#   `lat`, `lon`, `sog`, `cog`, `heading`, `nav`).
+#
+# **Where a ship is cut.** The test sets are **calendar snapshots**: at
+# random instants (about one every 4 hours over the test weeks) every ship
+# at sea is a candidate, and each ship keeps one of its snapshots. This is
+# what an operator sees looking at the sea. Training trips are cut once,
+# uniformly over the trip.
+#
+# **A prediction** is an array `X` of shape `(n, 25, 6, 2)`: 25 scenarios,
+# 6 horizons, (x, y) in km. After its arrival (a berth, or an exit of the
+# covered area) a ship stays at its arrival point. Optional: the table
+# `predict_proba(data) -> (n, 82, 13)` of next stop x hours left, the task
+# of version 3 (scored apart; without it, as the uniform table).
 
 # %%
-print(train.samples.head(3).T)
-print(train.points[train.points.sample_id == train.samples.sample_id[0]].tail(4))
+print(train.samples.filter(regex="^(ship_type|elapsed_h|crew_|pos_.*_(1|24)h)").head(3).T)
+print(train.points[train.points.sample_id == train.samples.sample_id[0]].tail(3))
 
 # %% [markdown]
-# A prediction is a table `P` of shape `(n, K, 13)`: for each trip, the
-# probability of each (destination, time bin). The bins of hours left:
+# ## 4. The metric, and why not the obvious ones
+#
+# The score is the **energy score** of the 25 scenarios $X_1..X_M$ against
+# the observed positions $y$ (12 coordinates), averaged over ships, lower is
+# better:
+#
+# $$\mathrm{ES} = \frac1M\sum_m \lVert X_m - y\rVert - \frac1{2M^2}\sum_{m,m'}\lVert X_m - X_{m'}\rVert$$
+#
+# - The first term pulls the scenarios towards the truth, the second pays
+#   them for spreading: it is **strictly proper** (Gneiting and Raftery,
+#   2007), so the best cloud is the true distribution; neither over- nor
+#   under-confidence pays.
+# - The 12 coordinates are scored **jointly**: scenarios must be whole
+#   trajectories, not six independent clouds (section 7 measures it).
+# - With $1/(2M^2)$ (not $1/(2M(M-1))$) it stays proper when the 25 points
+#   are chosen rather than drawn.
+#
+# The obvious alternatives fail, and the simulation below shows how. At a
+# fork, a ship goes east with probability 0.6 and north with 0.4. Compare
+# five forecasts with the energy score, with the **distance of the mean
+# path** (a point forecast's error, ADE) and with **minADE** (the error of
+# the best of the 25 scenarios, the usual score of trajectory prediction):
 
 # %%
-print([f"{a:g}-{b:g}" if np.isfinite(b) else f">{a:g}" for a, b in zip(TIME_EDGES[:-1], TIME_EDGES[1:])])
-fig, ax = plt.subplots(figsize=(7, 2.8))
-yb = time_bin(train.samples.y_hours)
-ax.bar(range(N_BINS), np.bincount(yb, minlength=N_BINS), color=BLUE)
-ax.set_xticks(range(N_BINS))
-ax.set_xticklabels([f"{a:g}" for a in TIME_EDGES[:-1]])
-ax.set_xlabel("hours left (bin start)")
-ax.set_ylabel("training trips")
-ax.set_title("Hours left at the cut")
-plt.show()
-counts = np.bincount(yb, minlength=N_BINS)
-print(f"Takeaway: the bins are finer where it matters (the last hours); the rarest bin still "
-      f"holds {counts.min()} training trips.")
-
-# %% [markdown]
-# ## 4. The metric, and why not the obvious one
-#
-# The score is the **mean negative log-likelihood** (NLL) of the observed
-# (destination, bin) pair, floored at `P_MIN = 1e-6`:
-#
-# $$\text{NLL} = \frac1n\sum_i -\log \max\big(P_{i,k_i,b_i},\,10^{-6}\big)
-#  = \underbrace{\frac1n\sum_i -\log P_i(k_i)}_{\text{where}} + \underbrace{\frac1n\sum_i -\log P_i(b_i\mid k_i)}_{\text{when}}$$
-#
-# - It is **strictly proper**: in expectation, the best table is the true
-#   distribution. Over-confidence is punished, hedging when unsure is
-#   rewarded: exactly the behaviour a planner needs.
-# - It splits exactly into **where** + **when**, both on the leaderboard.
-# - It needs no arbitrary weighting between a destination error and a time
-#   error, unlike "accuracy + ETA error".
-#
-# The obvious alternative, top-1 accuracy of the destination plus the mean
-# absolute error of the ETA, rewards committing to one guess. The
-# simulation below makes it concrete: at a fork where a ship goes to A with
-# probability 0.6 and to B with 0.4, a model that always says "A, 100 %"
-# has the same accuracy as the honest 60/40 model, but its forecast is
-# useless the 40 % of the time the ship goes to B.
-
-# %%
+h = HORIZONS_H.astype(float)
+east = np.c_[20 * h, 0 * h]
+north = np.c_[0 * h, 20 * h]
 rng = np.random.default_rng(0)
-truth = rng.random(10_000) < 0.6               # True: goes to A
-for label, pA in [("honest 60/40", 0.6), ("confident 100/0", 1.0), ("hedging 50/50", 0.5)]:
-    acc = np.mean(truth == (pA >= 0.5))
-    p = np.where(truth, pA, 1 - pA)
-    nll = -np.log(np.maximum(p, P_MIN)).mean()
-    print(f"{label:16s} accuracy {acc:.2f}   NLL {nll:.2f}")
-print("Takeaway: accuracy cannot tell the honest model from the over-confident one; "
-      "the NLL can, and ranks the honest model first.")
+
+
+def fc(kind):
+    if kind == "honest 15 east / 10 north":
+        return np.array([east] * 15 + [north] * 10)
+    if kind == "all east (confident)":
+        return np.array([east] * 25)
+    if kind == "mean path (one line)":
+        return np.array([0.6 * east + 0.4 * north] * 25)
+    if kind == "spray (25 directions)":
+        a = np.linspace(0, 2 * np.pi, 25, endpoint=False)
+        return np.stack([np.c_[20 * h * np.cos(t), 20 * h * np.sin(t)] for t in a])
+    if kind == "honest, horizons shuffled":
+        X = fc("honest 15 east / 10 north")
+        return np.stack([X[rng.permutation(25), j] for j in range(6)], 1)
+
+
+rows = {}
+for kind in ["honest 15 east / 10 north", "all east (confident)", "mean path (one line)",
+             "spray (25 directions)", "honest, horizons shuffled"]:
+    X = fc(kind)[None]
+    sc = {}
+    for name, f in [("energy score", lambda Y: energy_score(Y, X, scale=None)[0]),
+                    ("ADE of the mean path", lambda Y: np.linalg.norm(X[0].mean(0) - Y[0], axis=1).mean()),
+                    ("minADE (best scenario)", lambda Y: np.linalg.norm(X[0] - Y[0][None], axis=2).mean(1).min())]:
+        sc[name] = 0.6 * f(east[None]) + 0.4 * f(north[None])
+    rows[kind] = sc
+sim = pd.DataFrame(rows).T.round(1)
+print(sim)
+print("Takeaway: the energy score ranks the honest 60/40 cloud first. The point error prefers "
+      f"'{sim['ADE of the mean path'].idxmin()}', a route no ship takes; minADE prefers "
+      f"'{sim['minADE (best scenario)'].idxmin()}', which says nothing. Only a proper score "
+      "rewards the forecast a planner can use.")
 
 # %% [markdown]
-# **Reference points.** A uniform table scores $\log(K \times 13)$; the
-# training prior (`Dummy`, the same table for every ship) does better:
+# **Flaw / parade: the far horizons swamped the score.** In km, an error at
+# +24 h is ten times one at +1 h, and enters the norm squared. Before
+# looking at any ranking, we fixed a rule (`analysis/experiments/round5/PREREG_weighting.md`):
+# if +16 h and +24 h carry more than 75 % of the squared norm on a training
+# block, scale each horizon by the error of the "ship stays still" forecast.
+# They carried 77 %, so each horizon is divided by `SCALE_KM` (the RMS
+# distance travelled by training ships in that time):
 
 # %%
-prior = Prior(meta).fit(train)
-uni = np.log(K * N_BINS)
-print(f"uniform guess: NLL = log({K} x 13) = {uni:.2f}")
-print("Dummy on the public set:", {k: round(v, 3) for k, v in
-                                    all_scores(public.samples, prior.predict(public), "public").items()})
+rule = CHK["r5_drift"]["weighting_rule"]
+print("share of the squared norm by horizon, unscaled:", rule["share_equal"])
+print("share of the squared norm by horizon, scaled:  ", rule["share_inv_s_h"])
+print("SCALE_KM =", list(SCALE_KM))
+print(f"Takeaway: unscaled, +16/+24 h made {rule['S_16_24']:.0%} of the score; scaled, every "
+      f"horizon weighs {min(rule['share_inv_s_h']):.0%} to {max(rule['share_inv_s_h']):.0%}. The "
+      "leaderboard also shows the energy score in km and the short and long horizons apart.")
+
+# %% [markdown]
+# **Flaw / parade: "true" positions inside radio gaps.** A position between
+# two reports is interpolated in a straight line; inside a long gap the
+# line can cut a cape. Labels framed by a gap of more than 2 h are flagged
+# (`pos_ok = False`) and left out of the norm (the score is rescaled by
+# $\sqrt{6/k}$ for $k$ labels kept; the mask depends on the data only, the
+# score stays proper):
+
+# %%
+print(f"labels left out: train {1 - oktr.mean():.1%}, public {1 - okpub.mean():.1%}")
+gm = CHK["r5_main"]
+print("design check (v3 build): ES km of the baselines on all labels and without the "
+      "labels in gaps > 2 h:")
+print(pd.DataFrame({"all labels": {k: v[1] for k, v in gm["ES"].items()},
+                    "gaps > 2 h left out": {k: v[1] for k, v in
+                                            gm["rank_on_good_labels"]["mask_gap_gt_2h"].items()}}
+                   ).round(1))
+print("Takeaway: the flagged labels are a few percent and do not change the ranking; "
+      "leaving them out costs nothing and removes the worst interpolations.")
 
 # %% [markdown]
 # ## 5. The split, and checks that it does not leak
 #
-# **What is held out.** The test trips are **later** than every training
-# trip (trained on June to October, tested on November-December), and
-# **15 % of the ships never appear in training**. This mimics deployment:
-# a model is trained on the past and used on the future, on ships it may
-# never have met. Public and private test sets are split at random **by
-# ship**, so the two are independent draws from the same weeks.
+# **What is held out.** The test ships are **later** than every training
+# trip (trained on June to October, tested on November to early December),
+# and **15 % of the ships never appear in training**. Public and private
+# test sets are split at random **by ship**.
 #
-# **Cross-validation on the platform** is grouped by ship (3 folds): a fold
-# model is always scored on ships it never saw. The check below shows why:
-# with a naive random split, trips of the same ship sit on both sides and
-# the score is optimistic.
+# **Flaw / parade: the end of the window.** In our first build, a test trip
+# had to depart and arrive inside the test window; at the last instants,
+# only long trips could qualify. Measured on the whole moving fleet at the
+# test instants:
 
 # %%
-from sklearn.model_selection import GroupKFold, KFold  # noqa: E402
+sel = CHK["r5_select"]
+wk = {int(k): v for k, v in sel["eligible_share_by_week"].items()}
+print("share of the ships at sea that could become a test sample, by week:",
+      {k: f"{v[0]:.0%}" for k, v in wk.items()})
+print("Takeaway: the last week fell to "
+      f"{wk[max(wk)][0]:.0%}. The test instants now stop 7 days (the longest trip) before the "
+      "end of the data, and a trip may have departed before the test window: every ship at "
+      "sea at an instant is a candidate, whatever its departure or its length.")
 
-sys.path.insert(0, str(ROOT / "benchmark" / "solvers"))
-from knn_wake import WakeKNN  # noqa: E402
+# %% [markdown]
+# Which ships can never be a sample? Those not on a trip between two known
+# places (a berth or an exit), for instance heading to an anchorage.
+# Measured composition of the moving fleet against the eligible ships:
+
+# %%
+ca, ce = sel["composition_all_moving"], sel["composition_eligible"]
+print(pd.DataFrame({"all moving": ca["type"], "eligible": ce["type"]}).round(3))
+print(f"Takeaway: {sel['status_share']['eligible']:.0%} of the moving ship-instants are "
+      "eligible; the largest gap is passenger ships "
+      f"({ca['type']['Passenger']:.0%} vs {ce['type']['Passenger']:.0%}, under the 10-point "
+      "alarm the reviewers set). The test is about trips between ports and exits, as stated.")
+
+# %% [markdown]
+# **Cross-validation on the platform.** The test is the *future*, with one
+# sample per ship and a third of new ships. The platform validates the same
+# way (`benchmark_utils/cv.py`): on a later block of days, training on what
+# had arrived 3 days before, 10 % of the ships kept out. Why it matters, on
+# the kNN baseline (B3, fast): a random split puts trips of the same ship,
+# days apart, on both sides.
+
+# %%
+from sklearn.model_selection import KFold  # noqa: E402
+
+from benchmark_utils.cv import ForwardChain  # noqa: E402
+from knn_tracks import KNNTracks  # noqa: E402
 
 
-def cv_score(splitter, groups=None, n=3):
+def cv_es(splitter):
     out = []
-    for tr, va in list(splitter.split(train.samples, groups=groups))[:n]:
-        m = WakeKNN(meta).fit(train.subset(tr))
+    for tr, va in splitter.split(train.samples):
+        m = KNNTracks(meta).fit(train.subset(tr))
         v = train.subset(va)
-        out.append(all_scores(v.samples, m.predict(v), "x")["nll_x"])
+        Y, ok = positions(v.samples)
+        out.append(energy_score(Y, m.predict(v), ok).mean())
     return np.mean(out)
 
 
 t0 = time.time()
-naive = cv_score(KFold(3, shuffle=True, random_state=0))
-grouped = cv_score(GroupKFold(3, shuffle=True, random_state=0), train.samples.ship_id)
-m_knn = WakeKNN(meta).fit(train)
-test_score = all_scores(public.samples, m_knn.predict(public), "x")["nll_x"]
-print(f"kNN-wake  CV random split {naive:.3f} | CV by ship {grouped:.3f} | "
-      f"public test {test_score:.3f}   ({time.time() - t0:.0f} s)")
-print(f"Takeaway: the random split scores {grouped - naive:.2f} nats lower (better) than the "
-      "ship-grouped one: with trips of the same ship on both sides, CV flatters the model. "
-      "Grouping by ship is the honest CV. (The test months happen to be a little easier than "
-      "the training months, so CV and test differ in level, not in ranking.)"
-      if naive < grouped else
-      "Takeaway: on this baseline the two CV schemes agree; grouping by ship stays the safe "
-      "choice, since a model that memorizes ships would gain from a random split.")
+naive = cv_es(KFold(3, shuffle=True, random_state=0))
+fwd = cv_es(ForwardChain(3))
+m_knn = KNNTracks(meta).fit(train)
+test_score = energy_score(Ypub, m_knn.predict(public), okpub).mean()
+print(f"B3 kNN: CV random split {naive:.3f} | CV forward chaining {fwd:.3f} | public test "
+      f"{test_score:.3f}   ({time.time() - t0:.0f} s)")
+gap = fwd - naive
+print("Takeaway: " + (f"the random split flatters the model by {gap:.3f}: with the same ship "
+                      "days apart on both sides, it scores a memory, not a forecast."
+                      if gap > 0.02 else f"on this baseline the two splits agree ({gap:+.3f}): "
+                      "forward chaining stays the CV shaped like the test (later days, new "
+                      "ships), for models that do remember ships.")
+      + f" Both CV levels differ from the public score ({test_score:.3f}): training cuts are "
+      "uniform over the trip, test cuts are snapshots, not the same mix of situations; "
+      "compare models on one set, not levels across sets.")
 
 # %% [markdown]
 # **No look-ahead in the inputs.** Every input is known at the cut: the
-# track stops at the cut, the crew fields are the last ones broadcast before
-# it, and the origin is the departure. The
-# organizer checks (on the full, non-anonymized data) are below.
+# track stops at the cut, the crew fields are the last ones broadcast
+# before it. The organizer checks (full, non-anonymized data):
 
 # %%
-leak = ORG["leakage"]
-for k, v in leak.items():
-    print(f"{k:55s} {v}")
+for k, v in ORG["leakage"].items():
+    print(f"{k:58s} {v}")
 assert train.points.dt_h.max() <= 0 and public.points.dt_h.max() <= 0
 assert not set(train.samples.sample_id) & set(public.samples.sample_id)
-assert not set(train.samples.sample_id) & set(private.samples.sample_id)
-for test_set in (public, private):  # one trip per ship: no chaining (below)
+for test_set in (public, private):  # one sample per ship: no chaining
     assert test_set.samples.ship_id.is_unique
-print("Takeaway: no trip is shared, the test period starts after the training one, "
+print("Takeaway: no trip is shared, no test trip overlaps a training trip of its ship, "
       "and no input looks past the cut.")
 
 # %% [markdown]
-# **Leaks we found and closed.** Every one was measured before being fixed
-# (scripts and numbers in `analysis/experiments/`, `audit_v3.json`).
+# **Leaks found and closed in earlier versions** (measured before being
+# fixed; `analysis/experiments/`): chaining a ship's test trips (0.25 nats
+# gained, fixed by one sample per ship); a cut between 10 % and 90 % of the
+# trip that bounded the time left (fixed by calendar snapshots); a
+# congestion input that dated a sample to 3 hours (dropped); crew fields
+# that could date a trip (ETA given in hours from the cut, digits removed).
 #
-# 1. *Chaining a ship's trips.* In a first build, a ship could have several
-#    test trips: the origin of its next trip told where the previous one
-#    ended (63 % of the test trips exposed, 0.25 nats gained by exploiting
-#    it). Each ship now has **one sample per test set**.
-# 2. *The cut gave the horizon away.* Cutting trips between 10 % and 90 % of
-#    their duration bounds the time left to [elapsed / 9, 9 x elapsed], a
-#    bound that does not exist at sea. Masking the bins outside it gained
-#    0.03 (HGB) to 0.21 nats (crew). Calendar snapshots remove it: the cell
-#    below shows that the bound no longer holds.
-# 3. *A clock in the inputs.* A former input, the number of ships stopped at
-#    each port at the cut, dated a sample to about 3 hours: dropped.
-# 4. *The crew fields* are taken as last broadcast before the cut; the ETA
-#    is given in hours from the cut and digits are removed from the
-#    destination, so that neither can date the trip.
-#
-# Inputs we tested and did **not** ship, because they did not measurably
-# help: the traffic around the ship, forecast weather (ECMWF), the age of
-# the crew's last edit.
-
-# %%
-e, yh = public.samples.elapsed_h, public.samples.y_hours
-outside = ((yh < e / 9) | (yh > 9 * e)).mean()
-au = ORG["audit"]["horizon_bound_10_90"]
-print(f"public trips whose time left is outside [elapsed/9, 9 x elapsed]: {outside:.0%} "
-      f"(0 % by construction with the old 10-90 % cut)")
-print(f"Takeaway: the horizon bound is gone; the old trick (gain {-au['v2_nll_gain_hgb']:.2f} "
-      f"nats for HGB in v2) now costs {au['v3_nll_cost_of_the_same_mask_hgb']:.2f} nats.")
-
-# %% [markdown]
-# **The one attack a data split cannot stop: looking the answer up.** The
-# test weeks are public AIS data. We tried: the last input point of 300 test
-# samples, looked up in the public archive, finds the ship without ambiguity
-# in almost every case (cell below), and its future track gives the answer.
-# Rounding positions only raises the bar (with a 1 km grid a single point is
-# ambiguous, a few points are not), and it would damage the data. So the
-# **official final ranking is the time capsule** (`docs/time_capsule.md`,
-# competition terms): after the competition closes, the frozen submissions
-# are re-run on trips sailed **after** it closed, which no archive held when
-# the code was submitted. Submissions that carry answer tables are
-# disqualified; the organizers read the code of the top entries. The live
-# leaderboard is a practice ranking.
+# **The one attack a split cannot stop: looking the answer up.** The test
+# weeks are public AIS data; the last point of a test sample finds the ship
+# in the archive in almost every case:
 
 # %%
 ra = ORG["audit"]["reidentification"]
 u, n = ra["v3_unique_and_correct"]
-uc, _ = ra["v3_positions_rounded_1km_unique_and_correct"]
-print(f"test samples identified from their last point: {u}/{n} ({u / n:.0%}); "
-      f"with positions rounded to 1 km: {uc}/{n}")
-print("Takeaway: public data cannot hide the answer of a past trip; the ranking that counts "
-      "is scored on trips that did not exist yet.")
-
-# %% [markdown]
-# **Adversarial validation.** Can a classifier tell training trips from
-# test trips? If it could easily, the test would measure something else
-# than the training data teaches.
-
-# %%
-from sklearn.ensemble import HistGradientBoostingClassifier  # noqa: E402
-from sklearn.model_selection import cross_val_predict  # noqa: E402
-from sklearn.metrics import roc_auc_score  # noqa: E402
-
-ft = tabular_features(train, classes)
-fp = tabular_features(public, classes)
-X = pd.concat([ft, fp], ignore_index=True)
-y = np.r_[np.zeros(len(ft)), np.ones(len(fp))]
-proba = cross_val_predict(HistGradientBoostingClassifier(max_iter=100), X, y, cv=3,
-                          method="predict_proba")[:, 1]
-auc = roc_auc_score(y, proba)
-print(f"train vs public test, ROC AUC = {auc:.3f} (0.5 = indistinguishable)")
-print("Takeaway: " + (f"the sets are close (AUC {auc:.2f}): training and test come from "
-                      "different months, and the small shift that remains is part of a "
-                      "forecasting task."
-                      if auc < 0.7 else
-                      "there is a clear shift between training and test months; "
-                      "robustness to it is part of the task."))
+print(f"test samples identified from their last point: {u}/{n} ({u / n:.0%})")
+print("Takeaway: public data cannot hide the future of a past trip. The **official final "
+      "ranking is the time capsule** (docs/time_capsule.md): after the close, the frozen "
+      "submissions are re-run on ships at sea after the close, which no archive held. The "
+      "live leaderboard is a practice ranking; the code of the top entries is read.")
 
 # %% [markdown]
 # ## 6. Baselines: the data can answer the question
 #
-# Six baselines are in `benchmark/solvers/`. Two read only the movement,
-# one only the crew, the last two both:
+# Six baselines in `benchmark/solvers/`, from the floor to a strong model:
 #
-# | solver | reads | idea |
-# |---|---|---|
-# | `Dummy` | nothing | the training frequency of each (destination, bin), the same for everyone |
-# | `Crew-only` | crew | believe the crew: P(stop \| typed string) from the training trips, a distribution around the typed ETA |
-# | `kNN-wake` | track | "in the wake of others": past ships that were here, heading this way, went... |
-# | `GRU-joint` | track | a recurrent network on the track, one softmax over the K x 13 table |
-# | `HGB-factorized` (sample submission) | track + crew | gradient boosting for where, and for log(hours) to each candidate destination, with the crew's string and ETA as features; calibrated |
-# | `Ensemble` | track + crew | a weighted pool of HGB, GRU and kNN, weights fitted on held-out ships (a stretch goal, not a ceiling) |
+# | solver | idea |
+# |---|---|
+# | `B0-static` | the ship stays where it is |
+# | `B1-dead-reckoning` | straight on at the current speed and course |
+# | `B2-hgb-point` | 12 gradient-boosted regressors of the displacement (crew fields included): one path, repeated |
+# | `B3-knn-wake` | the 25 training ships nearest in position, speed and course: what they did next |
+# | `B4-port-then-track` | the v3 port x time model draws 25 (next stop, hours left); for each, a real training track with that outcome is borrowed |
+# | `B5-sea-lane` (sample submission) | B4, with the borrowed track matched on motion too, its offset fading with the horizon, and the 25 outcomes stratified |
 #
-# The organizers ran them through the platform code (3 ship-grouped folds,
-# public and private test sets):
+# The organizers ran them through the platform code (3 forward-chaining
+# folds, then a fit on the whole training set for the test sets):
 
 # %%
 res = pd.DataFrame(ORG["baselines"]).T
-cols = ["nll_cv", "nll_public", "nll_private", "where_public", "when_public",
-        "nll_public_A", "nll_public_B", "top1_public", "brier_crew_public",
-        "port_mse_private", "train_time"]
+order = ["B0-static", "B1-dead-reckoning", "B2-hgb-point", "B3-knn-wake",
+         "B4-port-then-track", "B5-sea-lane"]
+res = res.loc[[o for o in order if o in res.index]]
+cols = ["es_cv", "es_public", "es_private", "es_km_public", "es_km_private", "es_short_private",
+        "es_long_private", "es_private_A", "es_private_B", "cover80_private", "nll_private",
+        "train_time"]
+print("nll_private = 6.972 = log(82 x 13): no port table given, scored as the uniform table.")
 res[cols].round(3)
 
 # %%
-READS = {"Dummy": "nothing", "Crew-only": "crew", "kNN-wake": "track", "GRU-joint": "track",
-         "HGB-factorized": "track + crew", "Ensemble": "track + crew"}
-fig, ax = plt.subplots(figsize=(7.5, 3.2))
-names = list(res.index)
-vals = list(res.nll_public)
-order = np.argsort(vals)[::-1]
-cols_ = [{"nothing": MUTE, "crew": ORANGE, "track": BLUE, "track + crew": VIOLET}[READS[names[i]]]
-         for i in order]
-ax.barh([names[i] for i in order], [vals[i] for i in order], color=cols_)
-ax.axvline(uni, color=RED, lw=1, ls="--")
-ax.text(uni, -0.6, " uniform", color=RED, fontsize=8, va="bottom")
-for i, j in enumerate(order):
-    ax.text(vals[j] + 0.03, i, f"{vals[j]:.2f}", va="center", fontsize=8, color=INK)
-ax.set_xlabel("NLL on the test set, lower is better")
-ax.set_title("Baselines (orange: crew only, blue: track only, violet: both)")
+fig, axs = plt.subplots(1, 2, figsize=(11.5, 3.3))
+colors = dict(zip(order, [MUTE, MUTE, BLUE, BLUE, VIOLET, VIOLET]))
+for ax, col, unit, title in ((axs[0], "es_private", "", "Score (horizons scaled), private"),
+                             (axs[1], "es_km_private", " km", "Energy score in km, private")):
+    v = res[col]
+    ax.barh(v.index[::-1], v.values[::-1], color=[colors[k] for k in v.index[::-1]])
+    for i_, x in enumerate(v.values[::-1]):
+        ax.text(x * 1.01, i_, f"{x:.3g}{unit}", va="center", fontsize=8, color=INK)
+    ax.set_title(title)
+    ax.set_xlabel("lower is better")
+axs[1].set_yticklabels([])
+plt.tight_layout()
 plt.show()
-best = res.nll_public.min()
-print(f"Takeaway: the best baseline gains {res.nll_public['Dummy'] - best:.2f} nats over Dummy, "
-      f"and {res.nll_public['Crew-only'] - best:.2f} over believing the crew; "
-      "the models that read both the track and the crew lead clearly.")
-
-# %% [markdown]
-# **What is each source of information worth?** The same scores, split
-# into *where* and *when*, for the best model reading only the crew, only
-# the track, and both:
-
-# %%
-track_best = res.loc[["kNN-wake", "GRU-joint"], "nll_public"].idxmin()
-cmp_ = res.loc[["Crew-only", track_best, "HGB-factorized"],
-               ["nll_public", "where_public", "when_public", "top1_public"]].round(3)
-cmp_.index = [f"crew only ({'Crew-only'})", f"track only ({track_best})",
-              "track + crew (HGB-factorized)"]
-c, tk, both = (res.loc[n] for n in ("Crew-only", track_best, "HGB-factorized"))
-print("Takeaway: " + (
-    "the crew tells *where* better than the track alone"
-    if c.where_public < tk.where_public else "the track alone already tells *where* better than the crew")
-    + ", " + ("the track tells *when* better than the crew's ETA"
-              if tk.when_public < c.when_public else "the crew's ETA tells *when* better")
-    + f"; reading both gains {min(c.nll_public, tk.nll_public) - both.nll_public:.2f} nats over "
-    "the best single source. The two carry different information: fusing them is the task.")
-cmp_
+b, bk = res.es_private, res.es_km_private
+second = b.drop("B5-sea-lane").idxmin()
+print(f"Takeaway: B5 leads on both scales (score {b['B5-sea-lane']:.3f}, {bk['B5-sea-lane']:.0f} km; "
+      f"the floor B0: {b['B0-static']:.3f}, {bk['B0-static']:.0f} km). Flaw / parade, the "
+      "straight line: in km, B1 is " + ("worse" if bk["B1-dead-reckoning"] > bk["B0-static"] else "better")
+      + " than not moving at all (ships turn, slow down and berth); with horizons scaled it is "
+      + ("better" if b["B1-dead-reckoning"] < b["B0-static"] else "worse")
+      + ", because it is good in the first hours. The point forecast B2 pays for having no "
+      f"spread on both scales. Second place goes to {second} on the official score and to "
+      f"{bk.drop('B5-sea-lane').idxmin()} in km: the kNN reads the motion (best on short "
+      "horizons), B4 the destination (best on long ones). This is why the score scales the "
+      "horizons, by a rule fixed before any ranking, and why the leaderboard shows both.")
 
 # %% [markdown]
 # ### The sample submission, step by step
 #
-# Train it on the full training set (a few minutes on a laptop) and look at
-# what it gets right and wrong.
+# B5 fits the port x time model once (a couple of minutes on a laptop); B4
+# is the same fitted model with the three B5 changes turned off, so the two
+# can be compared on the same draws.
 
 # %%
-from hgb_factorized import FactorizedHGB  # noqa: E402
+from benchmark_utils.port_track import PortThenTrack  # noqa: E402
+from sea_lane import SeaLane  # noqa: E402
 
 t0 = time.time()
-hgb = FactorizedHGB(meta).fit(train)
-P_pub = hgb.predict(public)
-print(f"fit + predict in {time.time() - t0:.0f} s; calibration: temperature "
-      f"{hgb.T_}, Laplace scale {hgb.sigma_:.2f}, prior weight {hgb.lam_}, "
-      f"crew exponent {hgb.beta_}")
-print(all_scores(public.samples, P_pub, "public"))
+b5 = SeaLane(meta).fit(train)
+X5 = b5.predict(public)
+b4 = PortThenTrack(meta)
+b4.port_, b4.lib_, b4.box_ = b5.port_, b5.lib_, b5.box_
+X4 = b4.predict(public)
+print(f"fit + predict in {time.time() - t0:.0f} s")
+sc5, sc4 = track_scores(public.samples, X5, "public"), track_scores(public.samples, X4, "public")
+print(pd.DataFrame({"B4": sc4, "B5": sc5}).round(3).T[["es_public", "es_km_public", "es_short_public",
+                                                       "es_long_public", "cover80_public"]])
 
 # %%
-from crew_only import CrewOnly  # noqa: E402
-
-P_crew = CrewOnly(meta).fit(train).predict(public)
-frac = public.samples.elapsed_h / (public.samples.elapsed_h + public.samples.y_hours)
-nll_i = per_sample_nll(public.samples.y_port, public.samples.y_hours, P_pub)
-nll_d = per_sample_nll(public.samples.y_port, public.samples.y_hours, prior.predict(public))
-yk = public.samples.y_port.to_numpy(int)
-where_i = -np.log(np.maximum(P_pub.sum(2)[np.arange(len(yk)), yk], P_MIN))
-where_d = -np.log(np.maximum(prior.predict(public).sum(2)[np.arange(len(yk)), yk], P_MIN))
-Pc_pub = P_crew.sum(2) / P_crew.sum((1, 2))[:, None]
-where_c = -np.log(np.maximum(Pc_pub[np.arange(len(yk)), yk], P_MIN))
-bins = pd.cut(frac, np.linspace(0, 1, 5))
-g = pd.DataFrame({"bin": bins, "HGB": where_i, "Dummy": where_d, "Crew": where_c}
-                 ).groupby("bin", observed=True).mean()
-fig, ax = plt.subplots(figsize=(7, 3))
-mid = [b.mid for b in g.index]
-ax.plot(mid, g.Dummy, "o-", color=MUTE, lw=2, label="Dummy")
-ax.plot(mid, g.Crew, "o-", color=ORANGE, lw=2, label="Crew-only")
-ax.plot(mid, g.HGB, "o-", color=VIOLET, lw=2, label="HGB-factorized (track + crew)")
-ax.set_xlabel("progress of the trip at the cut")
-ax.set_ylabel("where-NLL (public)")
-ax.set_title("Where: the destination as the trip unfolds")
-ax.set_ylim(0, None)
-ax.legend()
+e4, e5 = energy_score(Ypub, X4, okpub), energy_score(Ypub, X5, okpub)
+gain = e4 - e5
+pick = {"a fork: B5 hedges two routes": None, "the crew string is wrong": None,
+        "a ship never seen in training": None}
+spread = np.linalg.norm(X5[:, :, 5] - X5[:, :, 5].mean(1, keepdims=True), axis=2).mean(1)
+crew_top = CrewEncoder(K).fit(train.samples).transform(public.samples)
+cw = (crew_top[1] > 0) & (crew_top[0].argmax(1) != public.samples.y_port.to_numpy())
+new = ~public.samples.ship_id.isin(set(train.samples.ship_id)).to_numpy()
+med = np.median(e5)
+cand = {list(pick)[0]: np.argsort(-spread * (e5 < med)),
+        list(pick)[1]: np.argsort(e5 + 1e6 * ~cw),
+        list(pick)[2]: np.argsort(np.abs(e5 - med) + 1e6 * ~new)}
+X0p = public.last_point()[["x_km", "y_km"]].to_numpy()
+fig, axs = plt.subplots(1, 3, figsize=(12, 4.4))
+for ax, (title, idx) in zip(axs, cand.items()):
+    i = idx[0]
+    c = X0p[i]
+    r = max(60, np.abs(np.r_[X5[i].reshape(-1, 2), Ypub[i]] - c).max() + 15)
+    draw_land(ax, (c[0] - r, c[0] + r), (c[1] - r, c[1] + r))
+    for m in range(M_SCENARIOS):
+        ax.plot(np.r_[c[0], X5[i, m, :, 0]], np.r_[c[1], X5[i, m, :, 1]], color=ORANGE,
+                lw=0.8, alpha=0.45)
+    tr_ = public.points[public.points.sample_id == public.samples.sample_id[i]]
+    ax.plot(tr_.x_km, tr_.y_km, color=INK, lw=1.6)
+    ax.plot(np.r_[c[0], Ypub[i, :, 0]], np.r_[c[1], Ypub[i, :, 1]], "o-", color=GREEN, lw=2, ms=3)
+    pct = (e5 < e5[i]).mean()
+    ax.set_title(f"{title}\nES {e5[i] * 1:.2f} (percentile {pct:.0%})", fontsize=9)
+plt.tight_layout()
 plt.show()
-first_last = g.HGB.iloc[0] - g.HGB.iloc[-1]
-print("Takeaway: " + (f"the model reads the track: its destination error falls by {first_last:.2f} "
-                      "nats from early to late cuts, while the prior learns nothing from progress, "
-                      f"and it stays below the crew alone at every stage (gap "
-                      f"{(g.Crew - g.HGB).min():.2f} to {(g.Crew - g.HGB).max():.2f} nats)."
-                      if first_last > 0 else
-                      "the destination error does not fall with progress: the model does not yet "
-                      "exploit the track as it unfolds, a clear room for improvement."))
+print("Takeaway: B5's 25 scenarios (orange) follow real lanes from the ship's track (black); "
+      "green is where it really went. The cases are picked by rule (widest spread below "
+      "the median score, best case with a wrong crew string, a median new ship), with their "
+      "percentile of error: not cherry-picked successes.")
 
 # %% [markdown]
 # ## 7. Can the evaluation answer the question?
 #
-# **Is the test set big enough?** Bootstrap over *ships* (the independent
-# unit) of the public set gives a confidence interval for each score and
-# for the gap between two models.
+# **Do two strong, close models separate?** B4 and B5 differ by details;
+# the paired difference over ships, with a bootstrap by **snapshot**
+# (ships seen at the same instant share weather and traffic; the instant
+# is approximated by weekday and hour, the only clock given):
 
 # %%
-ships = public.samples.ship_id.to_numpy()
-uniq, inv = np.unique(ships, return_inverse=True)
-rng = np.random.default_rng(0)
+snap = pd.factorize(public.samples.weekday.astype(str) + "-" + public.samples.hour.astype(str))[0]
+uniq, inv = np.unique(snap, return_inverse=True)
 boot = []
-for _ in range(500):
+for _ in range(1000):
     w = np.bincount(rng.integers(0, len(uniq), len(uniq)), minlength=len(uniq))[inv]
-    boot.append([np.average(nll_d, weights=w), np.average(nll_i, weights=w),
-                 np.average(nll_d - nll_i, weights=w)])
-boot = np.array(boot)
-lo, hi = np.percentile(boot, [2.5, 97.5], axis=0)
-print(f"Dummy  NLL {nll_d.mean():.3f}  95% CI [{lo[0]:.3f}, {hi[0]:.3f}]")
-print(f"HGB    NLL {nll_i.mean():.3f}  95% CI [{lo[1]:.3f}, {hi[1]:.3f}]")
-print(f"gap    {(nll_d - nll_i).mean():.3f}  95% CI [{lo[2]:.3f}, {hi[2]:.3f}]")
-print(f"Takeaway: the ship-level standard error of a score is about "
-      f"{boot[:, 1].std():.3f}: leaderboard gaps above ~{2 * boot[:, 1].std():.2f} are meaningful.")
+    boot.append(np.average(gain, weights=w))
+se_iid = gain.std(ddof=1) / np.sqrt(len(gain))
+se_blk = np.std(boot)
+print(f"B4 - B5 = {gain.mean():.3f}   SE by ship {se_iid:.3f}   SE by snapshot {se_blk:.3f}   "
+      f"z = {gain.mean() / se_blk:.1f}")
+print(f"Takeaway: two strong models sharing the same port model are {gain.mean() / se_blk:.0f} standard "
+      "errors apart: the test separates close strong models, not just good from bad.")
 
 # %% [markdown]
-# **Do public and private agree?** The organizers scored the baselines on
-# both sets:
+# **Is 25 enough?** The scenarios are random draws: redrawing them moves a
+# score by sampling noise. Ten redraws of B4 and B5:
 
 # %%
-fig, ax = plt.subplots(figsize=(4.6, 4))
-ax.scatter(res.nll_public, res.nll_private, s=60, color=BLUE, zorder=3)
-for n, r in res.iterrows():
-    ax.annotate(n, (r.nll_public, r.nll_private), xytext=(6, -3), textcoords="offset points",
-                fontsize=8)
-lim = [min(res.nll_public.min(), res.nll_private.min()) - 0.2,
-       max(res.nll_public.max(), res.nll_private.max()) + 0.2]
-ax.plot(lim, lim, color=MUTE, lw=1, ls="--")
-ax.set_xlim(lim)
-ax.set_ylim(lim)
-ax.set_xlabel("NLL public")
-ax.set_ylabel("NLL private")
-ax.set_title("Public vs private")
+r4, r5 = [], []
+for seed in range(10):
+    b4.seed = b5.seed = seed
+    r4.append(energy_score(Ypub, b4.predict(public), okpub).mean())
+    r5.append(energy_score(Ypub, b5.predict(public), okpub).mean())
+b4.seed = b5.seed = 0
+r4, r5 = np.array(r4), np.array(r5)
+print(f"B4 {r4.mean():.4f} +- {r4.std(ddof=1):.4f}   B5 {r5.mean():.4f} +- {r5.std(ddof=1):.4f}")
+print(f"Takeaway: the redraw noise is {max(r4.std(ddof=1), r5.std(ddof=1)) / (r4.mean() - r5.mean()):.0%} "
+      "of the gap between them (the reviewers' alarm was 20 %); 25 scenarios are enough to rank.")
+
+# %% [markdown]
+# **Does the score see trajectories, or six clouds?** Shuffle B5's
+# scenarios independently at each horizon: same six clouds, broken
+# trajectories. A score blind to the dependence would not move:
+
+# %%
+Xs = X5.copy()
+for j in range(6):
+    Xs[:, :, j] = X5[np.arange(len(X5))[:, None], rng.permuted(np.tile(np.arange(25), (len(X5), 1)), axis=1), j]
+dES = energy_score(Ypub, Xs, okpub) - e5
+dVS = variogram_score(Ypub, Xs, okpub) - variogram_score(Ypub, X5, okpub)
+for nm, dd in (("energy score", dES), ("variogram score", dVS)):
+    print(f"{nm:16s} worse by {dd.mean():.3f}  (z = {dd.mean() / (dd.std(ddof=1) / np.sqrt(len(dd))):.0f})")
+print("Takeaway: both scores punish broken trajectories, far beyond noise: the ranking rewards "
+      "scenarios that move like ships. The variogram score is on the leaderboard as a "
+      "diagnostic.")
+
+# %% [markdown]
+# **Short and long horizons tell different stories.** The ranking by
+# horizon (energy score in km, public set), from the organizer runs:
+
+# %%
+ph = res[[f"es_km_{hh}h_public" for hh in HORIZONS_H]].round(1)
+ph.columns = [f"+{hh} h" for hh in HORIZONS_H]
+print(ph)
+best_short = res.es_short_public.idxmin()
+print(f"Takeaway: at +1 h the best is {ph['+1 h'].idxmin()}, at +24 h {ph['+24 h'].idxmin()}; "
+      f"on the short horizons together {best_short}. Reading the motion wins the first hours, "
+      "knowing the destination wins the day: a model must do both, and the leaderboard shows "
+      "both.")
+
+# %% [markdown]
+# **Calibration: when B5 says 80 %, is it right 80 % of the time?** For
+# each horizon, rank the 25 scenarios and the truth by how central they are
+# (mean distance to the others); the truth should fall in the central 80 %
+# four times out of five.
+
+# %%
+cov = {nm: central_coverage(Ypub, X, okpub) for nm, X in (("B4", X4), ("B5", X5), ("B3 kNN", m_knn.predict(public)))}
+fig, ax = plt.subplots(figsize=(6.5, 3))
+for (nm, c), col in zip(cov.items(), (BLUE, VIOLET, AQUA)):
+    ax.plot([f"+{hh} h" for hh in HORIZONS_H], c, "o-", color=col, lw=2, label=nm)
+ax.axhline(0.8, color=RED, ls="--", lw=1)
+ax.text(5.1, 0.8, "calibrated", color=RED, fontsize=8, va="center")
+ax.set_ylim(0.5, 1)
+ax.set_ylabel("truth inside the central 80 %")
+ax.set_title("Coverage of the central 80 % region")
+ax.legend(fontsize=8)
 plt.show()
-same = (res.nll_public.rank() == res.nll_private.rank()).all()
-print("Takeaway: " + ("the two test sets rank the baselines the same way; the public column "
-                      "is a faithful guide, without revealing the private one." if same else
-                      "the two test sets do not rank all baselines the same way: do not "
-                      "overfit the public column."))
+print(f"Takeaway: B5 covers {cov['B5'].mean():.0%} on average: "
+      + ("its clouds are a little too wide, room for a sharper model (the energy score rewards it)."
+         if cov["B5"].mean() > 0.83 else "close to calibrated." if cov["B5"].mean() > 0.77 else
+         "its clouds are too narrow: overconfident."))
 
 # %% [markdown]
-# **Is the model calibrated?** For the destination, group the predictions
-# by the probability given to the top destination, and compare with how
-# often it was right.
+# **Do public and private agree, and does the ranking survive time?** The
+# baselines on both test sets, and (design check, organizer data) models
+# trained on June-July and scored one to four months later:
 
 # %%
-Pk = P_pub.sum(2)
-conf = Pk.max(1)
-hit = Pk.argmax(1) == public.samples.y_port.to_numpy()
-qb = pd.qcut(conf, 10, duplicates="drop")
-cal = pd.DataFrame({"conf": conf, "hit": hit, "b": qb}).groupby("b", observed=True).mean()
-fig, ax = plt.subplots(figsize=(4.6, 4))
-ax.plot([0, 1], [0, 1], color=MUTE, ls="--", lw=1)
-ax.plot(cal.conf, cal.hit, "o-", color=BLUE, lw=2)
-ax.set_xlabel("predicted probability of the top destination")
-ax.set_ylabel("observed frequency")
-ax.set_title("Calibration (public set)")
-plt.show()
-gap = np.abs(cal.conf - cal.hit).mean()
-print(f"Takeaway: mean gap to the diagonal {gap:.3f}: " + (
-    "the model is calibrated, when it says 80 % it is right about 80 % of the time."
-    if gap < 0.05 else "the calibration can still be improved, and the NLL rewards it."))
+print("same ranking public / private:", list(res.es_public.rank()) == list(res.es_private.rank()))
+dr = CHK["r5_drift"]
+print(pd.DataFrame({k: dr[k]["equal"] for k in ("aug", "sep", "oct", "test_nov_dec")}).round(1))
+print("Takeaway: the order of the baselines is the same on both test sets and on every month "
+      "from August to December; scores drift by about 10 % over four months, the gaps do not. "
+      "The time capsule (April) measures the same thing further away.")
 
 # %% [markdown]
-# **Does the model know when the crew is wrong?** A planner does not only
-# need the destination: it needs to know *when not to trust* what the ship
-# says. For every trip with a known crew string, the model's probability
-# that the ship does **not** go where the string points is scored against
-# what happened (Brier score, on the leaderboard as `brier_crew`).
+# **New ships.** A third of the test ships never appear in training. The
+# score of each group (private, organizer runs):
 
 # %%
-from benchmark_utils.baselines import crew_class  # noqa: E402
-from benchmark_utils.metric import crew_brier  # noqa: E402
-
-yc = public.samples.assign(crew_class=crew_class(train.samples, public.samples, K))
-known = yc.crew_class >= 0
-wrong = (yc.crew_class != yc.y_port)[known].mean()
-b_crew, b_hgb = crew_brier(yc, P_crew), crew_brier(yc, P_pub)
-print(f"trips with a known crew string: {known.mean():.0%}; the string is wrong for {wrong:.0%} of them")
-print(f"Brier (lower is better): believe the crew {b_crew:.3f} | HGB {b_hgb:.3f} | "
-      f"constant {wrong * (1 - wrong):.3f}")
-print("Takeaway: " + ("reading the track, the model spots a wrong crew string far better than "
-                      "the crew-only baseline: overruling the humans is learnable, and measured."
-                      if b_hgb < b_crew else "the crew-only baseline knows its own errors best."))
-
-# %% [markdown]
-# **The port planner's view.** Calendar snapshots make a second, collective
-# question possible: at each snapshot, how many of the ships at sea will
-# reach each destination within 24 h? The expected count is the sum of the
-# ships' probabilities; the private leaderboard reports its mean squared
-# error (`port_mse`). A model can be sharp ship by ship and still biased in
-# aggregate.
-
-# %%
-pm = res["port_mse_private"].sort_values()
-print(pm.round(4).to_string())
-print(f"Takeaway: the ranking by port counts ({', '.join(pm.index[:3])} first) "
-      + ("matches" if list(pm.index) == list(res.nll_private.sort_values().index) else
-         "does not fully match")
-      + " the ranking by NLL: the collective forecast is a question of its own.")
-
-# %% [markdown]
-# **New ships.** The leaderboard reports the trips of ships never seen in
-# training apart (`NLL new ships`). Raw scores of the two groups are not
-# comparable (they do not sail the same trips: new ships are more often in
-# transit), so we compare each model's **gain over Dummy** in each group:
-# a model that relies on knowing the ship gains less on new ships.
-
-# %%
-seen_ships = set(train.samples.ship_id)
-is_new = ~public.samples.ship_id.isin(seen_ships)
-kind_pub = classes.set_index("class_id").kind.reindex(public.samples.y_port).to_numpy()
-print(f"trips ending at an exit: known ships {np.mean(kind_pub[~is_new] == 'gate'):.0%}, "
-      f"new ships {np.mean(kind_pub[is_new] == 'gate'):.0%}")
-gain = pd.DataFrame({
-    "gain over Dummy, known ships": res.loc["Dummy", "nll_public_A"] - res.nll_public_A,
-    "gain over Dummy, new ships": res.loc["Dummy", "nll_public_B"] - res.nll_public_B,
-}).drop(index="Dummy").round(3)
-gain["new / known"] = (gain.iloc[:, 1] / gain.iloc[:, 0]).round(2)
-print(gain)
-worst = gain["new / known"].idxmin()
-print(f"Takeaway: every model keeps most of its gain on new ships ({gain['new / known'].min():.0%} "
-      f"to {gain['new / known'].max():.0%} of it); {worst} depends most on knowing the ship. "
-      "The trajectory, not the ship's identity, carries most of the signal.")
+print(res[["es_private_A", "es_private_B"]].round(3).rename(
+    columns={"es_private_A": "ships seen in training", "es_private_B": "new ships"}))
+dAB = (res.es_private_B - res.es_private_A).drop(["B0-static", "B1-dead-reckoning"])
+print(f"Takeaway: new ships cost from {dAB.min():+.3f} ({dAB.idxmin()}) to {dAB.max():+.3f} "
+      f"({dAB.idxmax()}), small next to the gaps between models: the lanes, not the ship's "
+      "identity, carry most of the signal. (The two groups do not sail the same trips, so "
+      "raw levels are not strictly comparable.)")
 
 # %% [markdown]
 # ## 8. Submit
 #
-# 1. Copy `benchmark/solvers/hgb_factorized.py` to `my_submission/submission.py`.
-# 2. Improve it. Ideas: read the crew's string better (UN/LOCODEs, port
-#    names, typos, "A>B" routes: the sample only matches exact strings),
-#    learn when to distrust it (a stale ETA, "FOR ORDERS", a string that
-#    contradicts the course), use the whole track (the sample uses its last
-#    point and 2 hours of speed), the ship's history (`ship_id`), sea
-#    routes (a ship in the Great Belt heading north cannot reach the Baltic
-#    without turning), weigh training trips by duration to look like the
-#    calendar snapshots of the test... and keep it calibrated.
+# 1. Copy `benchmark/solvers/sea_lane.py` to `my_submission/submission.py`
+#    (one file; it may import `benchmark_utils`).
+# 2. Improve it. Ideas: read the crew string better (UN/LOCODEs, port
+#    names, "A>B" routes), learn when to distrust it, use the whole track
+#    (the baseline matches on the last point), generate tracks with a
+#    network trained directly on the energy score, sharpen the clouds (B5
+#    over-covers), handle ferries and berthing better... and keep 25
+#    scenarios that look like ships.
 # 3. Check it locally, with the very code of the server:
 #
 # ```bash

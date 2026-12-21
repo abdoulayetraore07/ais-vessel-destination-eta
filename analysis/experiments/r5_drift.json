@@ -1,0 +1,124 @@
+{
+ "weighting_rule": {
+  "share_equal": [
+   0.006,
+   0.018,
+   0.054,
+   0.152,
+   0.334,
+   0.436
+  ],
+  "S_16_24": 0.77,
+  "s_h_B0_train_km": [
+   21.25,
+   38.22,
+   68.33,
+   115.8,
+   172.14,
+   198.75
+  ],
+  "share_inv_sqrt_h": [
+   0.067,
+   0.102,
+   0.157,
+   0.22,
+   0.242,
+   0.211
+  ],
+  "max_share_inv_sqrt_h": 0.242,
+  "share_inv_s_h": [
+   0.183,
+   0.172,
+   0.166,
+   0.162,
+   0.161,
+   0.157
+  ],
+  "max_share_inv_s_h": 0.183,
+  "decision": "inv_s_h"
+ },
+ "aug": {
+  "n": 2586,
+  "equal": {
+   "B0_static": 223.56,
+   "B2_hgb_deterministic": 108.72,
+   "B3_knn_no_crew": 94.59,
+   "B4b_hgb_paths": 81.89,
+   "B5c_kin_warp_strat": 72.47
+  },
+  "inv_sqrt_h": {
+   "B0_static": 68.81,
+   "B2_hgb_deterministic": 30.0,
+   "B3_knn_no_crew": 26.1,
+   "B4b_hgb_paths": 25.22,
+   "B5c_kin_warp_strat": 22.37
+  },
+  "B4b_minus_B5c": 9.42,
+  "B4b_minus_B5c_se": 0.6,
+  "B3_minus_B4b": 12.7,
+  "B3_minus_B4b_se": 1.31
+ },
+ "sep": {
+  "n": 2687,
+  "equal": {
+   "B0_static": 220.04,
+   "B2_hgb_deterministic": 104.31,
+   "B3_knn_no_crew": 91.72,
+   "B4b_hgb_paths": 78.59,
+   "B5c_kin_warp_strat": 69.43
+  },
+  "inv_sqrt_h": {
+   "B0_static": 68.65,
+   "B2_hgb_deterministic": 29.06,
+   "B3_knn_no_crew": 25.59,
+   "B4b_hgb_paths": 24.6,
+   "B5c_kin_warp_strat": 21.72
+  },
+  "B4b_minus_B5c": 9.16,
+  "B4b_minus_B5c_se": 0.58,
+  "B3_minus_B4b": 13.12,
+  "B3_minus_B4b_se": 1.25
+ },
+ "oct": {
+  "n": 2636,
+  "equal": {
+   "B0_static": 216.09,
+   "B2_hgb_deterministic": 107.23,
+   "B3_knn_no_crew": 92.94,
+   "B4b_hgb_paths": 79.96,
+   "B5c_kin_warp_strat": 71.74
+  },
+  "inv_sqrt_h": {
+   "B0_static": 67.72,
+   "B2_hgb_deterministic": 29.81,
+   "B3_knn_no_crew": 25.94,
+   "B4b_hgb_paths": 25.04,
+   "B5c_kin_warp_strat": 22.34
+  },
+  "B4b_minus_B5c": 8.22,
+  "B4b_minus_B5c_se": 0.6,
+  "B3_minus_B4b": 12.98,
+  "B3_minus_B4b_se": 1.36
+ },
+ "test_nov_dec": {
+  "n": 3203,
+  "equal": {
+   "B0_static": 268.85,
+   "B2_hgb_deterministic": 113.07,
+   "B3_knn_no_crew": 95.97,
+   "B4b_hgb_paths": 89.86,
+   "B5c_kin_warp_strat": 80.49
+  },
+  "inv_sqrt_h": {
+   "B0_static": 79.05,
+   "B2_hgb_deterministic": 30.09,
+   "B3_knn_no_crew": 25.32,
+   "B4b_hgb_paths": 26.4,
+   "B5c_kin_warp_strat": 23.51
+  },
+  "B4b_minus_B5c": 9.37,
+  "B4b_minus_B5c_se": 0.48,
+  "B3_minus_B4b": 6.11,
+  "B3_minus_B4b_se": 1.12
+ }
+}
