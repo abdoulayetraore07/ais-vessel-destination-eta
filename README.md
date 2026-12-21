@@ -1,4 +1,4 @@
-# Where and when? Probabilistic destination and arrival of ships
+# Port Oracle: probabilistic destination and arrival of ships
 
 A [Codabench](https://www.codabench.org) challenge powered by
 [benchopt](https://benchopt.github.io), built from the DataCamp

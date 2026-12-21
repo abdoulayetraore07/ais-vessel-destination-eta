@@ -1,4 +1,4 @@
-# Guide de l'équipe 12 : le challenge « Où et quand ? »
+# Guide de l'équipe 12 : le challenge « Port Oracle »
 
 Ce guide sert à toute l'équipe et peut aussi être donné tel quel à un agent
 IA. Il dit ce qu'est le challenge, pourquoi chaque choix a été fait, où en

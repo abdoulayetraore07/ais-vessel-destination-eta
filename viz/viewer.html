@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Where and when? Ship destination and arrival, live</title>
+<title>Port Oracle: Ship destination and arrival, live</title>
 <meta name="claude:search" content="An interactive map that replays ship trips in Danish waters and shows, at each moment, a model's probabilities for the next port and the hours left. Pick a trip, press play or drag the slider; arcs show the bets, side charts show the destination and arrival-time distributions. A maritime forecasting demo and AIS trajectory viewer.">
 <style>
 :root{--sea:#0b1d2e;--sea2:#0f2740;--land:#1f3a4f;--coast:#3d6a86;--ink:#e8f1f7;--mute:#8fa9bd;
@@ -43,7 +43,7 @@ label.sw{display:flex;gap:6px;align-items:center;font-size:12.5px;color:var(--mu
 <body>
 <div class="app">
   <div class="mapwrap"><canvas id="map"></canvas>
-    <div class="title"><h1>Where and when?</h1><p>A ship in mid-trip: where will it stop next, and in how many hours?</p></div>
+    <div class="title"><h1>Port Oracle</h1><p>A ship in mid-trip: where will it stop next, and in how many hours?</p></div>
     <div class="legend">
       <i style="background:var(--ink)"></i>track so far
       <i style="background:var(--true);opacity:.6"></i>rest of the trip (hidden from the model)

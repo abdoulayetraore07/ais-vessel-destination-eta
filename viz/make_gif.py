@@ -133,7 +133,7 @@ def frame(i):
         )
     for txt in list(fig.texts):
         txt.remove()
-    fig.text(0.66, 0.965, "Where and when?", color=INK, fontsize=14,
+    fig.text(0.66, 0.965, "Port Oracle", color=INK, fontsize=14,
              weight="bold", va="top")
     fig.text(0.66, 0.915, f"{t['ship_type']} ship, {s['t']:.1f} h sailed, "
              f"{s['hours_left']:.1f} h to go", color=MUTE, fontsize=9.5,

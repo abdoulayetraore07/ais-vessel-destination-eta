@@ -1,5 +1,5 @@
 version: 2
-title: "Where and when? Probabilistic destination and arrival of ships"
+title: "Port Oracle: probabilistic destination and arrival of ships"
 description: >
   A commercial ship is caught in the middle of a trip in Danish waters: from
   its AIS track so far and the destination and ETA its crew typed, predict
@@ -32,7 +32,7 @@ pages:
 
 tasks:
   - index: 0
-    name: Where and when
+    name: Port Oracle
     description: >
       The ingestion program runs the benchopt benchmark on your submission
       (training on the platform, 3 folds grouped by ship); scoring parses the
