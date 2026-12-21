@@ -17,10 +17,16 @@ A trip goes from a port or an entry into the area to the next port or exit,
 lasts between 1 hour and 7 days, and is made by a cargo ship, a tanker, a
 passenger ship, or another ship longer than 60 m. Scheduled ferries would
 otherwise make most of the trips: at most 2 trips per ship and week are
-kept, drawn at random. In the test sets, each ship has a single trip:
-with two, the start of a ship's next trip would tell where the previous one
-ended. Each trip is cut once, at a random time between 10 % and 90 % of
-its duration.
+kept, drawn at random.
+
+**Where a trip is cut.** The test sets are **calendar snapshots**: at
+random instants (about one every 4 hours over the test weeks), every ship
+at sea is a candidate, and each ship keeps one of its snapshots at random,
+so that each ship appears once (with two, the start of a ship's next trip
+would tell where the previous one ended). As at sea, long trips are met
+more often than short ones. Training trips are cut once, uniformly over the
+trip, at least 15 minutes after departure: weigh them by duration if you
+want them to look like the test.
 
 **What the crew says.** Every ship also broadcasts a destination and an ETA
 typed by its crew. You get both, as last broadcast *before* the cut: the
@@ -31,7 +37,7 @@ when to believe them is part of the task.
 
 ## Files
 
-Each set (`train`, `public`, `private`) is a folder of three tables sharing
+Each set (`train`, `public`, `private`) is a folder of two tables sharing
 the key `sample_id`, given to your code as an `AISData` object.
 
 **`samples`**: one row per trip.
@@ -63,13 +69,9 @@ report within 30 minutes is missing.
 | `cog`, `heading` | course over ground and heading, degrees |
 | `nav` | navigational status: 0 unknown, 1 under way, 2 at anchor, 3 moored, 4 restricted, 5 constrained by draught, 6 not under command, 7 sailing, 8 aground |
 
-**`congestion`**: at the cut, the number of ships of any kind that had been
-stopped for at least 45 minutes at each port and anchorage
-(`place_<id>` columns, see `meta["places"]`).
-
 **`meta`** (given to `get_model`): `classes` (the K destinations: `class_id`,
-`kind` berth / gate / other, `name`, `lat`, `lon`, `n_train`), `places`,
-`time_edges`.
+`kind` berth / gate / other, `name`, `lat`, `lon`, `n_train`), `places`
+(the ports and anchorages found in the data), `time_edges`.
 
 Port names come from the destination most often typed by the crews of the
 training trips that ended there (e.g. "DKAAR" for Aarhus); they are a help
@@ -79,7 +81,7 @@ for reading, not ground truth.
 
 | set | trips | ships |
 |---|---|---|
-| train (June-October 2026) | 38,240 | 5,589 |
-| public test (Nov-Dec 2026) | 1,681 | 1,681 |
-| private test (Nov-Dec 2026) | 1,629 | 1,629 |
-| **all** | **41,550** | **6,676** |
+| train (June-October 2026) | 38,264 | 5,589 |
+| public test (Nov-Dec 2026) | 1,629 | 1,629 |
+| private test (Nov-Dec 2026) | 1,574 | 1,574 |
+| **all** | **41,467** | **6,638** |

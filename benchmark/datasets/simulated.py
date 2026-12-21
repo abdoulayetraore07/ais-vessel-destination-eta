@@ -19,8 +19,6 @@ N_PLACES = 4
 
 def _simulate(n, rng, ship_pool, centers):
     rows, pts = [], []
-    cong = {f"place_{p}": rng.poisson(5, n).astype(np.int16)
-            for p in range(N_PLACES)}
     for i in range(n):
         k = rng.integers(N_DEST)
         la0, lo0 = 56 + rng.normal(0, 1.2), 11 + rng.normal(0, 2.5)
@@ -55,8 +53,7 @@ def _simulate(n, rng, ship_pool, centers):
             crew_eta_h=(y_hours * rng.lognormal(0, 0.3)
                         if rng.random() < 0.8 else np.nan)))
     s = pd.DataFrame(rows)
-    c = pd.DataFrame({"sample_id": s["sample_id"], **cong})
-    return AISData(s, pd.concat(pts, ignore_index=True), c)
+    return AISData(s, pd.concat(pts, ignore_index=True))
 
 
 class Dataset(BaseDataset):

@@ -8,7 +8,7 @@ from ``meta["submission_dir"]``. Participants implement:
 
 - ``get_model(self, meta)`` -> model (required): build the untrained model.
   ``meta`` holds ``classes`` (the K destinations), ``places`` (ports and
-  anchorages of the congestion columns), ``time_edges`` (the 13 time bins,
+  anchorages found in the data), ``time_edges`` (the 13 time bins,
   hours) and ``submission_dir``.
 - ``fit(self, model, train)`` (optional): train it on ``train``, an
   :class:`benchmark_utils.data.AISData` whose ``samples`` carry the targets

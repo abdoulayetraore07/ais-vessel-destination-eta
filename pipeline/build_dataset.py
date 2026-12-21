@@ -76,7 +76,18 @@ MAX_TRIPS_SHIP_WEEK = 2  # scheduled ferries would dominate otherwise
 # destination among the origins of the same ship's other test trips, and
 # exploiting it gained 0.25 nats. Train keeps all trips (labels are given).
 ONE_TEST_TRIP_PER_SHIP = True
-CUT_LO, CUT_HI = 0.1, 0.9  # each trip is cut once, uniformly in between
+# How a trip is cut. v2 cut each trip uniformly between 10 % and 90 % of its
+# duration: then the time left is always between 1/9 and 9 times the time
+# elapsed, a bound that does not exist at sea (exploiting it gained 0.03 to
+# 0.21 nats). v3 cuts like an operator looking at the sea:
+# - test: calendar snapshots. Random instants, about one every SNAP_EVERY_H
+#   hours; every (trip, instant) with the ship at sea is a candidate, and
+#   each ship keeps one candidate at random. Long trips are met more often,
+#   as at sea, and many ships share each instant (port-level counts).
+# - train: each trip is cut once, uniformly over the whole trip.
+# Either way the cut is at least MIN_ELAPSED_H after departure.
+SNAP_EVERY_H = 4
+MIN_ELAPSED_H = 0.25
 
 
 def h01(s: str) -> float:
@@ -156,12 +167,7 @@ def main():
 
     train, test = cap(train), cap(test)
     if ONE_TEST_TRIP_PER_SHIP:
-        test = (
-            test.with_columns(pl.Series("_r", rng.random(test.height)))
-            .with_columns(pl.col("_r").rank("ordinal").over("imo").alias("_k"))
-            .filter(pl.col("_k") == 1)
-            .drop("_r", "_k")
-        )
+        test = snapshot_pick(test, rng)
     print(
         "cap per ship-week: train",
         n_before[0],
@@ -256,19 +262,20 @@ def main():
 
     # ---- one cut per trip ---------------------------------------------------
     def cuts(df):
-        u = rng.uniform(CUT_LO, CUT_HI, df.height)
-        return (
-            df.with_columns(pl.Series("u", u))
-            .with_columns(
+        if "t_cut" not in df.columns:  # train: uniform over the trip
+            u = rng.uniform(0.0, 1.0, df.height)
+            m = MIN_ELAPSED_H * 3600
+            df = df.with_columns(pl.Series("u", u)).with_columns(
                 (
-                    pl.col("t_dep")
-                    + pl.col("u") * (pl.col("t_arr") - pl.col("t_dep"))
+                    pl.col("t_dep") + m
+                    + pl.col("u") * (pl.col("t_arr") - pl.col("t_dep") - m)
                 )
                 .round()
                 .cast(pl.Int64)
                 .alias("t_cut")
             )
-            .with_columns(
+        return (
+            df.with_columns(
                 ((pl.col("t_arr") - pl.col("t_cut")) / 3600).alias("y_hours"),
                 ((pl.col("t_cut") - pl.col("t_dep")) / 3600).alias(
                     "elapsed_h"
@@ -315,6 +322,36 @@ def assign_nearest(df, centers, col, max_km):
     ids = centers[col].to_numpy()[i[:, 0]]
     ok = d[:, 0] * 6371.0088 <= max_km
     return df.with_columns(pl.Series(col, np.where(ok, ids, -1)))
+
+
+def snapshot_pick(test, rng):
+    """One (trip, snapshot instant) per ship, the ship at sea at the instant
+    (see SNAP_EVERY_H). Adds ``t_cut``; trips never at sea at an instant
+    cannot be picked."""
+    t0, t1 = epoch(TEST_START), epoch(DATA_END)
+    n = int((t1 - t0) / 3600 / SNAP_EVERY_H)
+    inst = np.sort(rng.uniform(t0, t1, n)).round().astype(np.int64)
+    dep = test["t_dep"].to_numpy() + int(MIN_ELAPSED_H * 3600)
+    arr = test["t_arr"].to_numpy()
+    lo = np.searchsorted(inst, dep, side="left")
+    hi = np.searchsorted(inst, arr, side="left")
+    cnt = np.maximum(hi - lo, 0)
+    row = np.repeat(np.arange(test.height), cnt)
+    off = np.arange(cnt.sum()) - np.repeat(np.cumsum(cnt) - cnt, cnt)
+    cand = pl.DataFrame({
+        "_row": row,
+        "t_cut": inst[np.repeat(lo, cnt) + off],
+        "imo": test["imo"].to_numpy()[row],
+        "_r": rng.random(row.size),
+    })
+    pick = (cand.with_columns(pl.col("_r").rank("ordinal").over("imo")
+                              .alias("_k"))
+            .filter(pl.col("_k") == 1).sort("_row"))
+    out = test[pick["_row"].to_numpy()].with_columns(
+        pl.Series("t_cut", pick["t_cut"].to_numpy()))
+    print("snapshots", n, "candidates", row.size, "ships", out.height,
+          flush=True)
+    return out
 
 
 def build_class_table(places, gates, keep, stops, train):

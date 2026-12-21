@@ -1,0 +1,29 @@
+{
+ "reidentification": {
+  "what": "last input point of 300 random test samples looked up in the public AIS archive of the test months (2-min subsample), exact position (1e-4 deg) and speed",
+  "v2_unique_and_correct": [285, 300],
+  "v3_unique_and_correct": [290, 300],
+  "v3_positions_rounded_1km_unique_and_correct": [35, 300],
+  "v3_positions_rounded_1km_true_ship_among_candidates": [300, 300]
+ },
+ "horizon_bound_10_90": {
+  "what": "v2 cut trips between 10 and 90 % of their duration, so the time left was always within [elapsed/9, 9*elapsed]; masking the bins outside that range after the fact",
+  "v2_nll_gain_hgb": -0.029, "v2_nll_gain_crew_only": -0.210, "v2_nll_gain_dummy": -0.184,
+  "v3_share_of_test_outside_the_bound": 0.197,
+  "v3_nll_cost_of_the_same_mask_hgb": 1.573
+ },
+ "congestion_clock": {
+  "what": "v2 congestion columns (ships stopped at each place at the cut)",
+  "median_time_gap_to_nearest_neighbour_h": 0.1, "random_pairs_h": 250.5,
+  "cut_time_from_congestion_mae_h": 3.3, "predict_the_mean_mae_h": 219.4,
+  "decision": "dropped in v3 (no baseline used it)"
+ },
+ "rejected_inputs_v2": {
+  "crew_field_freshness": {"delta_nll": -0.006, "ci95": [-0.014, 0.001]},
+  "weight_1_over_trips_per_ship": {"delta_nll": 0.040, "ci95": [0.023, 0.059]}
+ },
+ "negligible": {
+  "month_words_in_crew_destination_pct": {"train": 0.02, "test": 0.03},
+  "samples_at_probability_floor_hgb": [1, 3310]
+ }
+}

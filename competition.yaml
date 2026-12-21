@@ -97,20 +97,29 @@ leaderboards:
         key: top1_public
         index: 5
         sorting: desc
+      - title: Crew-wrong Brier (public)
+        key: brier_crew_public
+        index: 6
+        sorting: asc
       - title: NLL (CV)
         key: nll_cv
-        index: 6
+        index: 7
         sorting: asc
       - title: NLL new ships (private)
         key: nll_private_B
-        index: 7
+        index: 8
+        sorting: asc
+        hidden: True
+      - title: Port counts MSE (private)
+        key: port_mse_private
+        index: 9
         sorting: asc
         hidden: True
       - title: Train time (s)
         key: train_time
-        index: 8
+        index: 10
         sorting: asc
       - title: Duration (s)
         key: duration
-        index: 9
+        index: 11
         sorting: asc

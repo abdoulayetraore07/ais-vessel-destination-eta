@@ -62,34 +62,81 @@ def per_sample_nll(y_port, y_hours, P):
     return -np.log(np.maximum(p, P_MIN))
 
 
-def score(y_true, P):
+def _wmean(x, w):
+    return float(np.mean(x) if w is None else np.average(x, weights=w))
+
+
+def score(y_true, P, w=None):
     """Mean joint NLL; ``y_true`` has ``y_port`` and ``y_hours`` columns."""
-    return float(per_sample_nll(y_true["y_port"], y_true["y_hours"], P).mean())
+    return _wmean(per_sample_nll(y_true["y_port"], y_true["y_hours"], P), w)
 
 
-def where_nll(y_true, P):
+def where_nll(y_true, P, w=None):
     """NLL of the destination alone (the marginal of P over time)."""
     y = np.asarray(y_true["y_port"], dtype=int)
     P = check_proba(P, len(y), P.shape[1])
     pk = P.sum(axis=2)[np.arange(len(y)), y]
-    return float(-np.log(np.maximum(pk, P_MIN)).mean())
+    return _wmean(-np.log(np.maximum(pk, P_MIN)), w)
 
 
-def when_nll(y_true, P):
+def when_nll(y_true, P, w=None):
     """NLL of the time bin given the true destination (score - where)."""
-    return score(y_true, P) - where_nll(y_true, P)
+    return score(y_true, P, w) - where_nll(y_true, P, w)
 
 
-def top1_accuracy(y_true, P):
+def top1_accuracy(y_true, P, w=None):
     y = np.asarray(y_true["y_port"], dtype=int)
-    return float((P.sum(axis=2).argmax(axis=1) == y).mean())
+    return _wmean(P.sum(axis=2).argmax(axis=1) == y, w)
 
 
-def all_scores(y_true, P, prefix):
-    """Every leaderboard number for one evaluation set."""
-    return {
-        f"{NAME}_{prefix}": score(y_true, P),
-        f"where_{prefix}": where_nll(y_true, P),
-        f"when_{prefix}": when_nll(y_true, P),
-        f"top1_{prefix}": top1_accuracy(y_true, P),
+def crew_brier(y_true, P):
+    """Does the model know when the crew is wrong? ``crew_class`` is the
+    destination the crew's typed string points to (-1: unknown string).
+    For each sample with a known string, the model's probability that the
+    ship does NOT go there, ``q = 1 - P(crew_class)``, is scored against
+    what happened with the Brier score (a proper score, lower is better)."""
+    c = np.asarray(y_true["crew_class"], dtype=int)
+    y = np.asarray(y_true["y_port"], dtype=int)
+    m = c >= 0
+    P = check_proba(P, len(y), P.shape[1])
+    q = 1 - P.sum(axis=2)[np.arange(len(y)), np.maximum(c, 0)]
+    return float(np.mean((q[m] - (y[m] != c[m])) ** 2))
+
+
+def port_count_mse(y_true, P, horizon_h=24):
+    """The port planner's view: at each calendar snapshot (``snap``), the
+    expected number of the snapshot's ships arriving at each destination
+    within ``horizon_h`` hours is the sum of their probabilities. Mean
+    squared error against the observed counts, over snapshots and
+    destinations (the MSE is minimized by the true expected count)."""
+    y = np.asarray(y_true["y_port"], dtype=int)
+    b = time_bin(y_true["y_hours"])
+    P = check_proba(P, len(y), P.shape[1])
+    nb = int(np.searchsorted(TIME_EDGES, horizon_h))  # bins below horizon
+    p = P[:, :, :nb].sum(axis=2)
+    o = np.zeros_like(p)
+    hit = b < nb
+    o[np.flatnonzero(hit), y[hit]] = 1.0
+    snap = np.asarray(y_true["snap"])
+    _, g = np.unique(snap, return_inverse=True)
+    E = np.zeros((g.max() + 1, p.shape[1]))
+    Obs = np.zeros_like(E)
+    np.add.at(E, g, p)
+    np.add.at(Obs, g, o)
+    return float(np.mean((E - Obs) ** 2))
+
+
+def all_scores(y_true, P, prefix, w=None):
+    """Every leaderboard number for one evaluation set; ``w``: optional
+    sample weights (the CV weighs train trips like snapshots do)."""
+    res = {
+        f"{NAME}_{prefix}": score(y_true, P, w),
+        f"where_{prefix}": where_nll(y_true, P, w),
+        f"when_{prefix}": when_nll(y_true, P, w),
+        f"top1_{prefix}": top1_accuracy(y_true, P, w),
     }
+    if "crew_class" in y_true:
+        res[f"brier_crew_{prefix}"] = crew_brier(y_true, P)
+    if "snap" in y_true:
+        res[f"port_mse_{prefix}"] = port_count_mse(y_true, P)
+    return res

@@ -3,7 +3,7 @@
 Ce guide sert à toute l'équipe et peut aussi être donné tel quel à un agent
 IA. Il dit ce qu'est le challenge, pourquoi chaque choix a été fait, où en
 sont les scores, comment lancer le code et ce qu'il reste à faire. Les
-chiffres viennent des exécutions du dépôt (version 2, décembre 2026). Les
+chiffres viennent des exécutions du dépôt (version 3, décembre 2026). Les
 détails sont dans les fichiers cités.
 
 > Pour un agent IA : la source de vérité est le code et les fichiers cités
@@ -58,11 +58,11 @@ l'équipage a tapé, et quand faut-il le contredire avec la trace ?**
 - **Source** : messages AIS de l'Autorité maritime danoise (DMA), sur
   <http://aisdata.ais.dk/>, de juin à décembre 2026. Ils sont réutilisables
   selon les conditions des données publiques danoises, avec attribution.
-- **Volume** : 3,9 milliards de messages bruts, transformés en 41 550 trajets
-  de 6 676 navires.
-  - Entraînement : 38 240 trajets de 5 589 navires.
-  - Test public : 1 681 trajets.
-  - Test privé : 1 629 trajets.
+- **Volume** : 3,9 milliards de messages bruts, transformés en 41 467
+  échantillons de 6 638 navires.
+  - Entraînement : 38 264 trajets de 5 589 navires.
+  - Test public : 1 629 navires, un échantillon chacun.
+  - Test privé : 1 574 navires, un échantillon chacun.
 - **Hygiène** :
   - on garde seulement les navires de commerce avec un IMO valide (pas de
     plaisance) ;
@@ -70,10 +70,13 @@ l'équipage a tapé, et quand faut-il le contredire avec la trace ?**
     chez l'organisateur et n'est jamais commité ;
   - on plafonne à 2 trajets par navire et par semaine.
 - **Pipeline** (`pipeline/`) : on détecte les arrêts, on regroupe les ports
-  et les sorties de zone, on extrait des trajets port à port, puis chaque
-  trajet est coupé une fois à un instant aléatoire. Tout est seedé
+  et les sorties de zone, on extrait des trajets port à port. En
+  entraînement, chaque trajet est coupé une fois, uniformément entre 15 min
+  après le départ et l'arrivée. En test, on tire des **instants de
+  calendrier** (environ un toutes les 4 h, 211 au total) et on photographie
+  les navires en mer à cet instant, un seul par navire. Tout est seedé
   (`SEED = 2026`).
-- Les participants reçoivent un zip préparé de 25 Mo, sans les labels privés.
+- Les participants reçoivent un zip préparé de 21 Mo, sans les labels privés.
   Il est dans `data_release/ais_where_when_data.zip`.
 
 ## 4. Pourquoi ces choix
@@ -84,12 +87,15 @@ l'équipage a tapé, et quand faut-il le contredire avec la trace ?**
 | 15 % des navires gardés hors de l'entraînement | Environ 33 % des trajets de test sont faits par des navires jamais vus. Le classement les montre à part (`nll_public_B`). |
 | Public et privé séparés par navire, au hasard | Ce sont deux échantillons indépendants des mêmes mois. Les deux jeux classent les baselines dans le même ordre. |
 | **Un seul trajet de test par navire** | Corrige une fuite trouvée en version 1, détaillée sous ce tableau. |
-| **Une seule coupe par trajet, entre 10 % et 90 % de sa durée** | On a testé plusieurs coupes par trajet et on les a rejetées : une coupe tardive révèle le futur d'une coupe plus précoce du même trajet. |
-| **Destination et ETA de l'équipage en entrée** (`crew_dest`, `crew_eta_h`) | Mesuré : le modèle de mouvement combiné à l'équipage passe de 2,75 à 2,31 en NLL, et le top-1 de 63 % à 73 %. On prend la dernière valeur diffusée avant la coupe (jointure « as-of »). On retire les chiffres de la destination, et l'ETA est convertie en heures après la coupe, sinon elle révélerait la date. |
+| **Test = instants de calendrier** (version 3) | L'ancienne coupe entre 10 % et 90 % du trajet bornait le temps restant entre e/9 et 9e (e = temps écoulé) : un masque gagnait 0,03 nat pour HGB et 0,21 pour l'équipage. Avec des instants de calendrier, 20 % des vérités sortent de cette borne et le masque coûte 1,57 nat. C'est aussi la question réelle : « à cet instant, où vont les navires en mer ? ». Plusieurs coupes par trajet restent exclues : une coupe tardive révèle le futur d'une coupe précoce. |
+| **Table de congestion retirée** (version 3) | Le trafic voisin permettait de retrouver la date de la coupe à 3,3 h près (voisin le plus proche à 0,1 h), et il n'apportait aucun gain mesurable. |
+| **Validation croisée pondérée par la durée** | Le test favorise les longs trajets (on les croise plus souvent en mer). Pondérer chaque échantillon d'entraînement par sa durée aligne `nll_cv` sur le test. |
+| **Destination et ETA de l'équipage en entrée** (`crew_dest`, `crew_eta_h`) | Mesuré en version 2 : le modèle de mouvement combiné à l'équipage passe de 2,75 à 2,31 en NLL, et le top-1 de 63 % à 73 %. On prend la dernière valeur diffusée avant la coupe (jointure « as-of »). On retire les chiffres de la destination, et l'ETA est convertie en heures après la coupe, sinon elle révélerait la date. |
 | Table jointe où × quand et NLL | Elle évalue l'incertitude et pas seulement le meilleur choix. Elle punit l'excès de confiance, et elle se découpe exactement en *où* + *quand*. |
 | Validation croisée en 3 plis groupés par navire (GroupKFold) sur la plateforme | Le modèle est entraîné sur Codabench. `nll_cv` vérifie qu'il ne surapprend pas les navires. |
 | Phase unique, limite d'1 h, 5 soumissions par jour, du 1er février au 31 mars 2027 | Voir `competition.yaml`. |
-| Capsule temporelle | Les données de test sont publiques. À la fin, on peut donc re-noter les soumissions sur des trajets navigués après l'ouverture (`docs/time_capsule.md`). |
+| **Capsule temporelle = classement officiel** | Les données AIS brutes sont publiques : 290 échantillons de test sur 300 se ré-identifient par leur dernier point, et arrondir les positions à 1 km ne suffit pas (le vrai navire reste toujours parmi les candidats). Aucun découpage ne bloque ça. Le classement officiel est donc la re-notation de chaque soumission, telle quelle, sur des trajets d'avril 2027, qui n'existent pas encore pendant la compétition (`docs/time_capsule.md`, règle 7 de `pages/terms.md`). |
+| Scores secondaires | `brier_crew` : le modèle sait-il quand l'équipage se trompe ? `port_mse` (privé) : erreur sur le nombre d'arrivées par port dans les 24 h, la vue du capitaine de port. Ils ne changent pas le classement. |
 
 **La fuite corrigée (`analysis/experiments/chain_leak.py`).** En version 1, un
 même navire avait plusieurs trajets de test. Pour 63 % des trajets de test
@@ -103,31 +109,39 @@ bootstrap apparié par navire, IC à 95 %) :
 - le trafic autour du navire au moment de la coupe : −0,006 [−0,015 ; +0,003],
   donc pas de gain mesurable ;
 - la météo prévue ECMWF (vent et houle) : +0,002 [−0,009 ; +0,014], donc pas
-  de gain.
+  de gain ;
+- l'équipage « frais » (âge et nombre de changements du message) :
+  −0,006 [−0,014 ; +0,001] ;
+- tout est rejouable dans `analysis/experiments/` (`audit_v3.json` réunit
+  les chiffres de l'audit de la version 3).
 
 On ajoute une entrée seulement si elle apporte un gain mesurable.
 
-L'audit des attaques possibles (13 attaques, dont les deux fuites) est dans
+L'audit des attaques possibles (16 attaques, dont les fuites corrigées) est dans
 `docs/red_team.md`.
 
 ## 5. Scores des baselines (NLL, plus bas = mieux)
 
 | Modèle | Validation croisée | Public | Privé | Nouveaux navires (public) | Top-1 |
 |---|---|---|---|---|---|
-| Dummy (loi a priori) | 5,63 | 5,30 | 5,24 | 5,16 | 18 % |
-| Crew-only (croire l'équipage) | 3,93 | 3,96 | 3,96 | 4,03 | 50 % |
-| kNN-wake (navires passés ici) | 3,81 | 3,37 | 3,29 | 3,22 | 53 % |
-| GRU-joint (réseau récurrent sur la trace) | 3,46 | 3,09 | 2,93 | 2,93 | 60 % |
-| **HGB-factorized (exemple de soumission)** | 2,61 | 2,39 | 2,35 | 2,38 | 74 % |
-| Ensemble | 2,56 | 2,38 | 2,34 | 2,35 | 74 % |
+| Dummy (loi a priori) | 5,66 | 5,43 | 5,33 | 5,32 | 21 % |
+| Crew-only (croire l'équipage) | 4,09 | 4,01 | 4,00 | 3,95 | 53 % |
+| kNN-wake (navires passés ici) | 3,87 | 3,48 | 3,30 | 3,39 | 50 % |
+| GRU-joint (réseau récurrent sur la trace) | 3,82 | 3,29 | 3,16 | 3,20 | 54 % |
+| **HGB-factorized (exemple de soumission)** | 2,95 | 2,66 | 2,62 | 2,61 | 69 % |
+| Ensemble | 2,93 | 2,64 | 2,60 | 2,59 | 70 % |
 
 Ce qu'il faut retenir :
 
-- Combiner la trace et l'équipage fait gagner 0,70 nat sur le meilleur modèle
-  qui n'utilise que la trace, et 1,57 nat sur l'équipage seul.
-- L'erreur standard du score public est d'environ 0,04. L'écart entre HGB et
+- Les scores sont plus hauts qu'en version 2 : le test penche vers les longs
+  trajets, plus durs, et la borne d'horizon a disparu. C'est voulu.
+- Combiner la trace et l'équipage fait gagner 0,63 nat sur le meilleur modèle
+  qui n'utilise que la trace, et 1,35 nat sur l'équipage seul.
+- `brier_crew` (public) : HGB 0,13 contre 0,19 pour l'équipage seul.
+  `port_mse` (privé) : HGB 0,029 contre 0,049.
+- L'erreur standard du score public est d'environ 0,045. L'écart entre HGB et
   Ensemble (0,02) est donc dans le bruit.
-- Le bundle complet (ingestion et notation) tourne en 2 min 13 s sur CPU,
+- Le bundle complet (ingestion et notation) tourne en 1 min 38 s sur CPU,
   loin de la limite d'1 h.
 
 ## 6. Installer et lancer
@@ -147,9 +161,10 @@ benchopt test benchmark --skip-install      # vérifications de design
 
 - Pour lancer une baseline précise : `-s Crew-only`, `-s kNN-wake`,
   `-s GRU-joint`, `-s Ensemble`.
-- Le starting kit se trouve dans `starting_kit.ipynb`. Il est couplé par
-  jupytext à `starting_kit.py` : modifie le `.py`, puis lance
-  `jupytext --sync` et ré-exécute le notebook.
+- Le starting kit se trouve dans `starting_kit.ipynb`, généré depuis
+  `starting_kit.py` : modifie le `.py`, puis lance
+  `jupytext --to notebook starting_kit.py -o starting_kit.ipynb` et
+  ré-exécute le notebook.
 - Le visualiseur est `viz/viewer.html`, à ouvrir dans un navigateur. Il
   rejoue 40 trajets avec les paris du modèle.
 
@@ -189,7 +204,7 @@ Abdoulaye.
    `pages/data.md` et `docs/red_team.md`. Cherchez une fuite qu'on aurait
    ratée et signalez tout ce qui n'est pas clair : c'est la meilleure aide
    possible.
-2. **Essayer de battre l'exemple de soumission** (2,39 en public). Ça
+2. **Essayer de battre l'exemple de soumission** (2,66 en public). Ça
    vérifie que le challenge laisse une vraie marge de progression. Voici
    des pistes :
    - un modèle de séquence sur la trace avec l'équipage en entrée ;

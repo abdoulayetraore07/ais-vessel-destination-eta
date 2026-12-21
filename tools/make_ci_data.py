@@ -38,6 +38,9 @@ def main():
     seen = set(train.samples["ship_id"])
     labels["region"] = np.where(private.samples["ship_id"].isin(seen),
                                 "A", "B")
+    labels["snap"] = rng.integers(0, 10, len(labels))  # calendar snapshots
+    from benchmark_utils.baselines import crew_class
+    labels["crew_class"] = crew_class(train.samples, private.samples, N_DEST)
     save_split(private.drop_targets(), root / "private")
     ref.mkdir(parents=True, exist_ok=True)
     labels.to_parquet(ref / "private.parquet", index=False)
