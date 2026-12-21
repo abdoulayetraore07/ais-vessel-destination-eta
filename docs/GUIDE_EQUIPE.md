@@ -66,10 +66,9 @@ destination pour la journée, et savoir quand croire l'équipage.**
 
 - **Source** : messages AIS de l'Autorité maritime danoise (DMA), sur
   <http://aisdata.ais.dk/>, de juin à décembre 2026, réutilisés selon les
-  conditions des données publiques danoises, avec attribution. Je ne peux
-  pas confirmer une licence écrite propre aux données AIS : la page des
-  conditions n'en parle pas explicitement (point à vérifier avec la DMA
-  avant l'ouverture).
+  conditions des données publiques danoises, avec attribution. La page des
+  conditions de la DMA ne cite pas l'AIS explicitement ; on applique
+  l'attribution demandée pour les données publiques danoises.
 - **Volume** : 3,9 milliards de messages bruts, transformés en 41 522
   échantillons de 6 661 navires.
   - Entraînement : 38 242 échantillons de 5 590 navires.
@@ -236,13 +235,13 @@ Abdoulaye.
    - combiner le kNN (meilleur à 1-4 h) et B5 (meilleur à 8-24 h) ;
    - un graphe des routes, ou un modèle génératif de trajectoires ;
    - mieux apprendre quand croire l'équipage.
-3. **Rendre le dépôt public.** C'est nécessaire pour que le lien de
-   téléchargement des données marche pour les participants. La décision
-   revient à l'équipe.
-4. **Mettre la compétition en ligne sur Codabench** : envoyer le bundle et
-   faire au moins une soumission notée. La décision revient aussi à
-   l'équipe.
-5. **Page github.io** avec le visualiseur, pour présenter le projet, à faire
-   à la fin.
-6. **Remplir le tableur du cours** avec les pseudos GitHub et Codabench, puis
+3. **Le dépôt est public** (décidé le 21/12) : les participants y
+   téléchargent les données (`data_release/`) et le starting kit, et les
+   profs y ont accès. Pas de page github.io : la démo est
+   `viz/viewer.html`, à télécharger et ouvrir dans un navigateur.
+4. **Mettre la compétition en ligne sur Codabench**, seulement quand toute
+   l'équipe est d'accord : envoyer le bundle (`python
+   tools/create_bundle.py`, avec les données de l'organisateur, que seul
+   Abdoulaye a), puis faire au moins une soumission notée.
+5. **Remplir le tableur du cours** avec les pseudos GitHub et Codabench, puis
    envoyer le lien du dépôt et celui de la compétition aux enseignants.
